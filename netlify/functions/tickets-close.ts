@@ -2,6 +2,7 @@ import type { Handler } from "@netlify/functions";
 import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
 import { badRequest, json, unauthorized } from "./_shared";
+import { closedEmail, getRequester, sendToRequester } from "./_requester";
 
 export const handler: Handler = async (event) => {
   try {
@@ -13,6 +14,8 @@ export const handler: Handler = async (event) => {
     const body = event.body ? JSON.parse(event.body) : {};
     const id = String(body.id || body.ticket_id || "").trim();
     const note = String(body.comment || "").trim();
+    // What the email requester is told (the resolution, without internal hardware detail).
+    const publicNote = String(body.public_note ?? note).split(/\n\nHardware/)[0].replace(/^Resolution:\s*/i, "").trim();
 
     if (!id) return badRequest("id required");
 
@@ -40,6 +43,20 @@ export const handler: Handler = async (event) => {
         comment: note,
         status_change: "closed",
       });
+    }
+
+    // Email requests: closure email to the requester.
+    try {
+      const r = await getRequester(supabase, id);
+      if (r?.requester_email) {
+        const msg = closedEmail({
+          name: r.requester_name, subject: r.original_subject || t?.title || "Your request",
+          resolution: publicNote, by: session.employee.name, ticketId: id, token: r.public_token,
+        });
+        await sendToRequester(supabase, r, msg);
+      }
+    } catch (e: any) {
+      console.error("[tickets-close] requester email failed:", e?.message);
     }
 
     return json({ ok: true });

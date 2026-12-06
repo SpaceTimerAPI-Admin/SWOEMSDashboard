@@ -32,6 +32,7 @@ import XmasTicketNew from "./pages/XmasTicketNew";
 import XmasTicketDetail from "./pages/XmasTicketDetail";
 import DailySignOffs from "./pages/DailySignOffs";
 import TodaysTasks from "./pages/TodaysTasks";
+import RequestStatus from "./pages/RequestStatus";
 import Inventory from "./pages/Inventory";
 import InventoryNew from "./pages/InventoryNew";
 import InventoryDetail from "./pages/InventoryDetail";
@@ -59,7 +60,7 @@ window.fetch = async (...args) => {
   if (res.status === 401 && !_redirecting) {
     const path = window.location.pathname;
     // Don't loop if we're already on a public/auth page
-    if (!PUBLIC_PATHS.includes(path) && !path.startsWith("/register/")) {
+    if (!PUBLIC_PATHS.includes(path) && !path.startsWith("/register/") && !path.startsWith("/request/")) {
       _redirecting = true;
       clearToken();
       clearProfile();
@@ -98,7 +99,8 @@ function RequireAdmin({ children }: { children: React.ReactNode }) {
 export default function App() {
   const loc = useLocation();
   const role = getRole();
-  const isPublic = PUBLIC_PATHS.includes(loc.pathname);
+  // /request/<token> is the public status page an email requester gets — no login, no nav.
+  const isPublic = PUBLIC_PATHS.includes(loc.pathname) || loc.pathname.startsWith("/request/");
   const isShowTech = isAuthed() && role === "show_tech";
 
   // Apply cached theme immediately on every render cycle start
@@ -129,6 +131,7 @@ export default function App() {
         <Route path="/admin/report" element={<RequireAdmin><TicketReport /></RequireAdmin>} />
         <Route path="/register/:code" element={<ShowTechRegister />} />
         <Route path="/work-order" element={<PublicWorkOrder />} />
+        <Route path="/request/:token" element={<RequestStatus />} />
 
         <Route path="/tickets" element={<RequireAuth><Tickets /></RequireAuth>} />
         <Route path="/tickets/new" element={<RequireAuth><TicketNew /></RequireAuth>} />

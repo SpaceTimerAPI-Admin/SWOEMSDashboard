@@ -132,13 +132,18 @@ export async function addTicketComment(input: {
   ticket_id?: string; // legacy
   comment: string;
   photo_keys?: string[];
+  /** Internal notes are never emailed to an email requester. */
+  internal?: boolean;
 }): Promise<ApiResult<{}>> {
   const id = input.id ?? input.ticket_id;
-  return apiFetch<{}>("/api/tickets-comment", { method: "POST", body: { id, comment: input.comment, photo_keys: input.photo_keys ?? [] } });
+  return apiFetch<{}>("/api/tickets-comment", { method: "POST", body: { id, comment: input.comment, photo_keys: input.photo_keys ?? [], internal: !!input.internal } });
 }
 
-export async function closeTicket(id: string): Promise<ApiResult<{}>> {
-  return apiFetch<{}>("/api/tickets-close", { method: "POST", body: { id } });
+export async function closeTicket(
+  id: string,
+  opts?: { comment?: string; public_note?: string },
+): Promise<ApiResult<{}>> {
+  return apiFetch<{}>("/api/tickets-close", { method: "POST", body: { id, ...(opts || {}) } });
 }
 
 export async function convertTicket(id: string): Promise<ApiResult<{}>> {

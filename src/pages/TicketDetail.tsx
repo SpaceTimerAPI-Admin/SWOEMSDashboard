@@ -35,6 +35,7 @@ export default function TicketDetail() {
   const [reviews, setReviews] = useState<any[]>([]);
 
   const [comment, setComment] = useState("");
+  const [internalNote, setInternalNote] = useState(false);
   const [showCloseModal, setShowCloseModal] = useState(false);
   const [resolution, setResolution] = useState("");
   const [resolutionError, setResolutionError] = useState<string | null>(null);
@@ -233,9 +234,10 @@ export default function TicketDetail() {
     if (!c) { setCommentError("Comment required."); return; }
     setBusy(true);
     try {
-      const res: any = await addTicketComment({ ticket_id: ticketId, id: ticketId, comment: c });
+      const res: any = await addTicketComment({ ticket_id: ticketId, id: ticketId, comment: c, internal: internalNote });
       if (!res?.ok) throw new Error(res?.error || "Failed to add comment");
       setComment("");
+      setInternalNote(false);
       await load();
     } catch (e: any) {
       setCommentError(e?.message || "Failed to add comment");
@@ -288,8 +290,9 @@ export default function TicketDetail() {
       } else if (hwInvolved === "no_change") {
         resolutionComment += `\n\nHardware: No change`;
       }
-      await addTicketComment({ id: ticketId, comment: resolutionComment });
-      const res: any = await closeTicket(ticketId);
+      // The close call saves the resolution note too, so an email requester gets one
+      // closure email (with just the resolution) instead of an update email plus a closure email.
+      const res: any = await closeTicket(ticketId, { comment: resolutionComment, public_note: trimmed });
       if (!res?.ok) throw new Error(res?.error || "Failed to close work order");
 
       // Log inventory event for each hardware item
@@ -398,7 +401,7 @@ export default function TicketDetail() {
           <div className="muted" style={{ marginBottom: 6, fontSize: 13 }}>
             {ticket.location}
             {ticket.tag ? <><span className="dot">•</span><span>{ticket.tag}</span></> : null}
-            {ticket.created_by_name ? <><span className="dot">•</span><span>by {ticket.created_by_name}</span></> : null}
+            {ticket.created_by_name ? <><span className="dot">•</span><span>by {ticket.created_by_name}{ticket.requester ? " 📧" : ""}</span></> : null}
           </div>
 
           {/* Review schedule indicator */}
@@ -600,6 +603,30 @@ export default function TicketDetail() {
             {invError && <div className="error" style={{ marginTop: 6, fontSize: 12 }}>{invError}</div>}
           </div>}
 
+          {ticket?.requester && (
+            <div className="card" style={{ padding: "14px 15px", marginBottom: 10, borderColor: "rgba(92,107,255,0.35)" }}>
+              <div className="detail-label" style={{ marginBottom: 8 }}>📧 Email Request</div>
+              <div style={{ fontSize: 14, color: "var(--text)", fontWeight: 600 }}>
+                {ticket.requester.name || "Unknown sender"}
+              </div>
+              <div style={{ fontSize: 13, color: ticket.requester.email ? "var(--muted)" : "var(--danger, #f87171)", marginTop: 2, overflowWrap: "anywhere" }}>
+                {ticket.requester.email || "No email address found — the requester won't receive updates"}
+              </div>
+              {ticket.requester.email && (
+                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 8, lineHeight: 1.5 }}>
+                  Updates you add are emailed to them unless marked internal. Closing the work order sends a closure email.
+                </div>
+              )}
+              <div className="btn-row" style={{ marginTop: 10 }}>
+                <button className="btn small" onClick={() => {
+                  try { void navigator.clipboard.writeText(ticket.requester.status_url); alert("Status link copied"); }
+                  catch { prompt("Status link:", ticket.requester.status_url); }
+                }}>🔗 Copy status link</button>
+                <a className="btn small" href={ticket.requester.status_url} target="_blank" rel="noreferrer">View as requester</a>
+              </div>
+            </div>
+          )}
+
           <div className="card" style={{ padding: "14px 15px", marginBottom: 10 }}>
             <div className="detail-label" style={{ marginBottom: 8 }}>Add Update</div>
             <textarea
@@ -610,6 +637,12 @@ export default function TicketDetail() {
               rows={3}
               style={{ minHeight: 70 }}
             />
+            {ticket?.requester?.email && (
+              <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, fontSize: 13, color: "var(--muted)", cursor: "pointer" }}>
+                <input type="checkbox" checked={internalNote} onChange={(e) => setInternalNote(e.target.checked)} />
+                🔒 Internal note — don't email the requester
+              </label>
+            )}
             <div className="btn-row" style={{ marginTop: 10 }}>
               <label className="btn small" style={{ cursor: "pointer" }}>
                 📎 Photos
@@ -701,7 +734,10 @@ export default function TicketDetail() {
                 padding: "10px 0",
                 borderTop: idx === 0 ? "none" : "1px solid var(--border)",
               }}>
-                <div style={{ fontSize: 14, color: "var(--text)", lineHeight: 1.45 }}>{c.comment || c.text || c.message}</div>
+                {c.is_internal && ticket?.requester && (
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)", marginBottom: 3 }}>🔒 Internal</div>
+                )}
+                <div style={{ fontSize: 14, color: "var(--text)", lineHeight: 1.45, whiteSpace: "pre-wrap" }}>{c.comment || c.text || c.message}</div>
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>
                   {(c.employee_name || c.employees?.name || "").toString()}
                   {c.created_at ? <><span className="dot">•</span>{new Date(c.created_at).toLocaleString()}</> : null}

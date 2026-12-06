@@ -1,6 +1,7 @@
 import type { Handler } from "@netlify/functions";
 import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
+import { requesterNameMap } from "./_requester";
 import { json, unauthorized } from "./_shared";
 
 export const handler: Handler = async (event) => {
@@ -45,9 +46,12 @@ export const handler: Handler = async (event) => {
     if (error) return json({ ok: false, error: error.message }, 500);
 
     const now = Date.now();
+    // Email-request tickets show the original sender as the owner.
+    const requesters = await requesterNameMap(supabase, (data || []).map((t: any) => t.id));
     let items = (data || []).map((t: any) => ({
       ...t,
-      created_by_name: t.employees?.name || "Unknown",
+      created_by_name: requesters.get(t.id) || t.employees?.name || "Unknown",
+      via_email: requesters.has(t.id),
       created_by_role: t.employees?.role || "ems",
       assigned_to_name: (t as any).assignee?.name || null,
       assigned_to_role: (t as any).assignee?.role || null,

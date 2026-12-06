@@ -2,6 +2,7 @@ import type { Handler } from "@netlify/functions";
 import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
 import { badRequest, json, unauthorized } from "./_shared";
+import { getRequester, sendToRequester, updateEmail } from "./_requester";
 
 export const handler: Handler = async (event) => {
   try {
@@ -19,6 +20,8 @@ export const handler: Handler = async (event) => {
     if (!comment && photo_keys.length === 0) return badRequest("comment required");
 
     const finalComment = comment || `Added ${photo_keys.length} photo${photo_keys.length === 1 ? "" : "s"}.`;
+    // Internal = never emailed to an email requester or shown on their status page.
+    const internal = body.internal === true;
 
     const supabase = supabaseAdmin();
 
@@ -29,6 +32,7 @@ export const handler: Handler = async (event) => {
         employee_id: session.employee.id,
         comment: finalComment,
         status_change: null,
+        ...(internal ? { is_internal: true } : {}),
       })
       .select("id, created_at")
       .single();
@@ -44,6 +48,23 @@ export const handler: Handler = async (event) => {
       .eq("id", ticket_id);
 
     // no GroupMe on every comment (spam) - can change later
+
+    // Email requests: send the requester this update (not internal notes, not photo-only adds).
+    if (!internal && comment) {
+      try {
+        const r = await getRequester(supabase, ticket_id);
+        if (r?.requester_email) {
+          const { data: t } = await supabase.from("tickets").select("title").eq("id", ticket_id).maybeSingle();
+          const msg = updateEmail({
+            name: r.requester_name, subject: r.original_subject || t?.title || "Your request",
+            update: comment, by: session.employee.name, ticketId: ticket_id, token: r.public_token,
+          });
+          await sendToRequester(supabase, r, msg);
+        }
+      } catch (e: any) {
+        console.error("[tickets-comment] requester email failed:", e?.message);
+      }
+    }
 
     return json({ ok: true, comment: data });
   } catch (e: any) {

@@ -12,6 +12,10 @@
 [functions."ticket-report"]
   timeout = 60
 
+# Email requests: Resend webhook — fetches the email, creates the ticket, sends emails
+[functions."email-inbound"]
+  timeout = 26
+
 [[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/:splat"

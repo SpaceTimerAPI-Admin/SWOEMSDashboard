@@ -2,6 +2,7 @@ import type { Handler } from "@netlify/functions";
 import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
 import { badRequest, json, unauthorized } from "./_shared";
+import { displayName, getRequester, statusUrl } from "./_requester";
 
 export const handler: Handler = async (event) => {
   try {
@@ -44,7 +45,7 @@ export const handler: Handler = async (event) => {
     const { data: comments, error: cErr } = await supabase
       .from("ticket_comments")
       .select(`
-        id, ticket_id, employee_id, comment, status_change, created_at,
+        *,
         employees!ticket_comments_employee_id_fkey(name)
       `)
       .eq("ticket_id", id)
@@ -62,11 +63,21 @@ export const handler: Handler = async (event) => {
 
     if (pErr) return json({ ok: false, error: pErr.message }, 500);
 
+    // Email request? Include who asked and their status link.
+    const r = await getRequester(supabase, id);
+    const requester = r ? {
+      name: displayName(r.requester_name),
+      email: r.requester_email,
+      status_url: statusUrl(r.public_token),
+    } : null;
+
     return json({
       ok: true,
       ticket: {
         ...ticket,
-        created_by_name: (ticket as any).employees?.name || "Unknown",
+        requester,
+        // Email-request tickets show the original sender as the owner.
+        created_by_name: (r && (displayName(r.requester_name) || r.requester_email)) || (ticket as any).employees?.name || "Unknown",
         assigned_to_name: (ticket as any).assignee?.name || null,
         assigned_to_show_tech: (ticket as any).assigned_to_show_tech || false,
       },

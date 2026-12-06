@@ -197,7 +197,7 @@ export default function Tickets() {
         <div className="item-sub">
           {t.location && <span>{t.location}</span>}
           {t.created_at && <><span className="dot">•</span><span>{fmtDateTime(t.created_at)}</span></>}
-          {submitter && <><span className="dot">•</span><span>by {submitter}</span></>}
+          {submitter && <><span className="dot">•</span><span>by {submitter}{(t as any).via_email ? " 📧" : ""}</span></>}
         </div>
         {(t.updated_at || t.created_at) && (
           <div style={{ fontSize: 11, color: "var(--muted2)", marginTop: 4 }}>

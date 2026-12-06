@@ -15,6 +15,7 @@
 import type { Handler } from "@netlify/functions";
 import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
+import { requesterNameMap } from "./_requester";
 import { badRequest, json, unauthorized } from "./_shared";
 
 const TZ = "America/New_York";
@@ -180,7 +181,10 @@ export const handler: Handler = async (event) => {
         : Promise.resolve({ data: [] }),
     ]);
 
-    const tickets        = ticketsRes.data || [];
+    // Email-request tickets: Elijah should name the original sender as the submitter.
+    const requesterNames = await requesterNameMap(supabase, (ticketsRes.data || []).map((t: any) => t.id));
+    const tickets        = (ticketsRes.data || []).map((t: any) =>
+      requesterNames.has(t.id) ? { ...t, creator: { name: `${requesterNames.get(t.id)} (via email)` } } : t);
     const projects       = projectsRes.data || [];
     const groupmeMessages = groupmeRes.data || [];
     const shiftLogEntries = shiftLogRes.data || [];

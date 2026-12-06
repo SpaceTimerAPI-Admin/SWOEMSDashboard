@@ -4,6 +4,7 @@
  */
 import type { Handler } from "@netlify/functions";
 import { supabaseAdmin } from "./_supabase";
+import { requesterNameMap } from "./_requester";
 import { requireSession } from "./_auth";
 
 function json(body: unknown, status = 200) {
@@ -155,5 +156,11 @@ Write in a professional tone. Be factual and data-driven.`
     .order("created_at", { ascending: true });
 
   if (error) return json({ error: error.message }, 500);
-  return json({ ok: true, tickets: tickets || [], search, since });
+
+  // Email-request tickets: the original sender is the submitter.
+  const requesters = await requesterNameMap(supabase, (tickets || []).map((t: any) => t.id));
+  const shaped = (tickets || []).map((t: any) =>
+    requesters.has(t.id) ? { ...t, created_by_emp: { name: `${requesters.get(t.id)} (via email)` } } : t);
+
+  return json({ ok: true, tickets: shaped, search, since });
 };
