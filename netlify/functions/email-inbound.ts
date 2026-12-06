@@ -10,7 +10,7 @@
  *
  *  2. A REPLY — someone replies to one of the ticket's emails. Those emails carry a
  *     reply address unique to the ticket (t-<ticket id>@inbound-domain), so the reply
- *     is added to that ticket as an update and posted to GroupMe.
+ *     is added to that ticket as an update (no GroupMe post).
  *
  * Env: RESEND_API_KEY (must be allowed to read received emails), RESEND_FROM_EMAIL,
  *      RESEND_WEBHOOK_SECRET (whsec_… from the Resend webhook),
@@ -20,12 +20,14 @@ import type { Handler } from "@netlify/functions";
 import crypto from "crypto";
 import { supabaseAdmin } from "./_supabase";
 import { postGroupMe } from "./_groupme";
+import { classifyEmail, knownLocations } from "./_ticket-ai";
 import { isAutoReply, parseAddress, parseForwarded, stripQuoted, htmlToText } from "./_email-parse";
 import {
-  getRequester, newToken, receivedEmail, sendToRequester, SITE_URL, shortId, ticketIdFromAddress,
+  displayName, getRequester, newToken, receivedEmail, sendToRequester, SITE_URL, shortId, ticketIdFromAddress,
 } from "./_requester";
 
-const SLA_MINUTES = 3 * 24 * 60; // 3 days, same as public work orders
+const SLA_MINUTES = 3 * 24 * 60;       // normal: 3 days, same as public work orders
+const SLA_URGENT_MINUTES = 24 * 60;    // flagged urgent by the AI: 1 day
 
 const reply = (statusCode: number, body: string) => ({ statusCode, headers: { "content-type": "text/plain" }, body });
 
@@ -136,16 +138,6 @@ export const handler: Handler = async (event) => {
       });
       await supabase.from("tickets").update({ updated_at: new Date().toISOString() }).eq("id", ticket.id);
 
-      try {
-        await postGroupMe([
-          `💬 Email reply on #${shortId(ticket.id)}${ticket.status === "closed" ? " (closed ticket)" : ""}`,
-          `📌 ${ticket.title}`,
-          `👤 ${isStaff ? emp.name : (senderName || sender)}`,
-          `📝 ${text.length > 140 ? text.slice(0, 137) + "…" : text}`,
-          `🔗 ${SITE_URL}/tickets/${ticket.id}`,
-        ].join("\n"));
-      } catch {}
-
       return reply(200, "Reply added");
     }
 
@@ -160,22 +152,28 @@ export const handler: Handler = async (event) => {
     const forwarderName = isStaff ? emp.name : (senderName || sender);
 
     const p = parseForwarded({ text: email?.text, html: email?.html, subject, fromEmail: sender, fromName: forwarderName });
-    const title = p.subject.slice(0, 140);
     const details = (p.body || "(no message body)").slice(0, 8000);
     const now = new Date();
+
+    // AI fills in title, location, category and urgency (falls back to defaults if unavailable).
+    const ai = await classifyEmail({
+      subject: p.subject, body: details, forwarderNote: p.forwarderNote, locations: await knownLocations(supabase),
+    });
+    const title = ai.title;
+    const sla = ai.urgent ? SLA_URGENT_MINUTES : SLA_MINUTES;
 
     const { data: ticket, error: tErr } = await supabase
       .from("tickets")
       .insert({
         title,
-        location: "Email request",
+        location: ai.location,
         details,
-        tag: "Misc",
+        tag: ai.tag,
         status: "open",
         created_by: emp.id, // the forwarder's account if they have one, otherwise the system admin
         created_at: now.toISOString(),
-        sla_minutes: SLA_MINUTES,
-        sla_due_at: new Date(now.getTime() + SLA_MINUTES * 60_000).toISOString(),
+        sla_minutes: sla,
+        sla_due_at: new Date(now.getTime() + sla * 60_000).toISOString(),
         assigned_to: null,
         assigned_to_show_tech: false,
       })
@@ -209,6 +207,9 @@ export const handler: Handler = async (event) => {
     const notes = [
       `📧 Email request${p.forwarded ? ` forwarded by ${forwarderName}${isStaff ? "" : ` <${sender}>`}` : ""}\nFrom: ${who}${p.sent ? `\nSent: ${p.sent}` : ""}\nSubject: ${p.subject}`,
       ...(p.forwarderNote ? [`Note from ${forwarderName}: ${p.forwarderNote.slice(0, 2000)}`] : []),
+      ai.ai
+        ? `🤖 AI filed this as: ${ai.location} · ${ai.tag}${ai.urgent ? " · URGENT (due in 1 day)" : ""}\n${ai.reason}`
+        : `🤖 AI couldn't classify this email — location and category were left as defaults.`,
     ];
     for (const comment of notes) {
       await supabase.from("ticket_comments").insert({ ticket_id: ticket.id, employee_id: emp.id, comment, is_internal: true });
@@ -224,7 +225,8 @@ export const handler: Handler = async (event) => {
       await postGroupMe([
         `📧 New Email Work Order [#${shortId(ticket.id)}]`,
         `📌 ${title}`,
-        `👤 From ${p.requesterName || p.requesterEmail || "unknown sender"}${p.forwarded ? ` · forwarded by ${forwarderName}` : ""}`,
+        `📍 ${ai.location} · ${ai.tag}${ai.urgent ? " · ⚠️ Urgent" : ""}`,
+        `👤 From ${displayName(p.requesterName) || p.requesterEmail || "unknown sender"}${p.forwarded ? ` · forwarded by ${forwarderName}` : ""}`,
         ...(p.requesterEmail ? [] : [`⚠️ No sender email found — requester won't get updates`]),
         `🔗 ${SITE_URL}/tickets/${ticket.id}`,
       ].join("\n"));
