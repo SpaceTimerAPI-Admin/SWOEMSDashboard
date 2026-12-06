@@ -197,8 +197,16 @@ export const handler: Handler = async (event) => {
       forwarder_email: p.forwarded ? sender : null,
       thread_message_id: d.message_id || email?.message_id || null,
     };
-    const { error: rErr } = await supabase.from("ticket_requesters").insert(requesterRow);
-    if (rErr) console.error("[email-inbound] Requester insert failed:", rErr.message);
+    let { error: rErr } = await supabase.from("ticket_requesters").insert(requesterRow);
+    if (rErr) {
+      // Most likely the newer columns haven't been added yet (setup SQL not re-run).
+      // Save the essentials so the status link and update emails still work.
+      console.error("[email-inbound] Requester insert failed, retrying without threading columns:", rErr.message);
+      const { thread_message_id, forwarder_email, ...basic } = requesterRow;
+      ({ error: rErr } = await supabase.from("ticket_requesters").insert(basic));
+      if (rErr) console.error("[email-inbound] Requester insert failed again — no status link or emails:", rErr.message);
+    }
+    const requesterSaved = !rErr;
 
     // Internal notes: where it came from, and anything the forwarder typed above the forward.
     const who = p.requesterEmail
@@ -217,7 +225,8 @@ export const handler: Handler = async (event) => {
 
     // "Request received": ONE email to the requester with active EMS + Admin CC'd.
     const msg = receivedEmail({ name: p.requesterName, subject: p.subject, details, ticketId: ticket.id, token });
-    if (p.requesterEmail) {
+    // Only email the requester if their record saved — otherwise the status link wouldn't work.
+    if (p.requesterEmail && requesterSaved) {
       await sendToRequester(supabase, { ...requesterRow, forwarded_by: requesterRow.forwarded_by } as any, msg);
     }
 
