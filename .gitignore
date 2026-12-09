@@ -1,0 +1,9 @@
+# Dependencies and build output — Netlify installs and builds these itself
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local Netlify / environment files (never commit secrets)
+.netlify/
+.env
+.env.*
