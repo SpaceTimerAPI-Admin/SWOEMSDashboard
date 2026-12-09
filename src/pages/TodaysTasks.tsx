@@ -25,36 +25,43 @@ function fmtDay(iso: string) {
     timeZone: "America/New_York", month: "short", day: "numeric",
   });
 }
-
-type Task = {
-  ticket_id: number; location: string; description: string; reported_by: string;
-  created_at: string; status: string; updated: boolean;
-  last_update: { author: string; body: string; created_at: string } | null;
-};
-type TeamRow = {
-  name: string; started_at: string; total: number; updated: number; is_me: boolean;
-  opened?: number; closed?: number; // admins only
-};
-
 function shiftDay(day: string, by: number) {
   const d = new Date(`${day}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + by);
   return d.toISOString().slice(0, 10);
 }
 
+export type Task = {
+  kind: "xmas" | "work_order";
+  ticket_id: string; link: string; title: string; location: string | null; description: string | null;
+  reported_by: string | null; created_at: string | null; status: string;
+  updated: boolean; closed: boolean; done: boolean;
+  last_update: { author: string; body: string; created_at: string } | null;
+};
+type TeamRow = {
+  employee_id: string; name: string; role: string; started_at: string;
+  total: number; done: number; is_me: boolean;
+  opened?: number; closed?: number; // admins only (show techs' Christmas tickets)
+  tasks?: Task[];
+};
+
+const roleLabel = (role: string) => (role === "show_tech" ? "Show Tech" : "EMS");
+
 export default function TodaysTasks() {
   const navigate = useNavigate();
-  const isShowTech = getRole() === "show_tech";
-  const isAdmin    = getRole() === "admin";
-  const [day, setDay]         = useState<string | null>(null);   // admins: the day being viewed
-  const [todayDay, setTodayDay] = useState<string | null>(null);
+  const role = getRole();
+  const isShowTech = role === "show_tech";
+  const isAdmin    = role === "admin";
 
-  const [state, setState]   = useState<"loading" | "ready" | "error">("loading");
-  const [onShift, setOnShift] = useState(false);
-  const [tasks, setTasks]   = useState<Task[]>([]);
-  const [team, setTeam]     = useState<TeamRow[]>([]);
+  const [day, setDay]           = useState<string | null>(null);   // admins: the day being viewed
+  const [todayDay, setTodayDay] = useState<string | null>(null);
+  const [state, setState]       = useState<"loading" | "ready" | "error">("loading");
+  const [onShift, setOnShift]   = useState(false);
+  const [tasks, setTasks]       = useState<Task[]>([]);
+  const [team, setTeam]         = useState<TeamRow[]>([]);
+  const [open, setOpen]         = useState<Record<string, boolean>>({});
   const [starting, setStarting] = useState(false);
-  const [error, setError]   = useState("");
+  const [error, setError]       = useState("");
 
   useEffect(() => {
     if (!getToken()) { navigate("/login", { replace: true }); return; }
@@ -72,7 +79,7 @@ export default function TodaysTasks() {
 
   async function load(forDay?: string) {
     try {
-      const res = await apiFetch(`/api/showtech-tasks${forDay ? `?day=${forDay}` : ""}`);
+      const res = await apiFetch(`/api/shift-tasks${forDay ? `?day=${forDay}` : ""}`);
       if (!res.ok) { setError(res.error || ""); setState("error"); return; }
       apply(res);
     } catch { setState("error"); }
@@ -82,7 +89,7 @@ export default function TodaysTasks() {
     setStarting(true);
     setError("");
     try {
-      const res = await apiFetch("/api/showtech-shift-start", { method: "POST", body: "{}" });
+      const res = await apiFetch("/api/shift-start", { method: "POST", body: "{}" });
       if (res.ok) apply(res);
       else setError(res.error || "Could not start your shift. Please try again.");
     } catch {
@@ -90,33 +97,31 @@ export default function TodaysTasks() {
     } finally { setStarting(false); }
   }
 
-  const today = (isAdmin && day ? new Date(`${day}T12:00:00Z`) : new Date()).toLocaleDateString("en-US", {
-    timeZone: isAdmin && day ? "UTC" : "America/New_York", weekday: "long", month: "long", day: "numeric",
-  });
   const viewingToday = !day || !todayDay || day === todayDay;
-  const sum = (k: "total" | "updated" | "opened" | "closed") => team.reduce((n, m) => n + (m[k] || 0), 0);
-  const done = tasks.filter(t => t.updated).length;
+  const heading = (isAdmin && day && !viewingToday ? new Date(`${day}T12:00:00Z`) : new Date())
+    .toLocaleDateString("en-US", {
+      timeZone: isAdmin && day && !viewingToday ? "UTC" : "America/New_York",
+      weekday: "long", month: "long", day: "numeric",
+    });
+  const done = tasks.filter(t => t.done).length;
   const allDone = tasks.length > 0 && done === tasks.length;
 
   return (
-    <div className="page fade-up" style={{ maxWidth: 520, margin: "0 auto" }}>
-      <div style={{ marginBottom: 18 }}>
-        <div className="page-title">{isShowTech ? "📋 Today's Tasks" : "📊 Show Tech Progress"}</div>
-        <div className="page-subtitle">{today}</div>
+    <div className="page fade-up" style={{ maxWidth: 560, margin: "0 auto" }}>
+      <div style={{ marginBottom: 16 }}>
+        <div className="page-title">📋 Today's Tasks</div>
+        <div className="page-subtitle">{heading}</div>
       </div>
 
       {/* Admins can step back through earlier days */}
       {isAdmin && day && state !== "error" && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
-          <button className="btn" style={{ padding: "7px 12px", fontSize: 13 }}
-            onClick={() => void load(shiftDay(day, -1))}>← Previous day</button>
+          <button className="btn" style={{ padding: "7px 12px", fontSize: 13 }} onClick={() => void load(shiftDay(day, -1))}>← Previous day</button>
           <div style={{ flex: 1 }} />
           {!viewingToday && (
             <>
-              <button className="btn" style={{ padding: "7px 12px", fontSize: 13 }}
-                onClick={() => void load(shiftDay(day, 1))}>Next day →</button>
-              <button className="btn" style={{ padding: "7px 12px", fontSize: 13 }}
-                onClick={() => void load()}>Today</button>
+              <button className="btn" style={{ padding: "7px 12px", fontSize: 13 }} onClick={() => void load(shiftDay(day, 1))}>Next day →</button>
+              <button className="btn" style={{ padding: "7px 12px", fontSize: 13 }} onClick={() => void load()}>Today</button>
             </>
           )}
         </div>
@@ -138,167 +143,174 @@ export default function TodaysTasks() {
         </div>
       )}
 
-      {state === "ready" && (
+      {state === "ready" && viewingToday && (
         <>
-          {/* The rule — always visible to show techs */}
-          {isShowTech && <div style={{
+          {/* The rule */}
+          <div style={{
             background: "rgba(255,182,39,0.08)", border: "1px solid rgba(255,182,39,0.3)",
             borderRadius: 12, padding: "13px 15px", marginBottom: 16,
             fontSize: 13, color: "var(--text)", lineHeight: 1.6,
           }}>
             <div style={{ fontWeight: 700, color: "#FFB627", marginBottom: 4 }}>⚠️ Required this shift</div>
-            Every ticket below <strong>must be reviewed during today's shift</strong>. Add an update to
-            <strong> each ticket</strong> stating its <strong>current status</strong> and
-            <strong> what troubleshooting took place</strong>.
-          </div>}
-
-          {/* Admin: opened / closed / updated per on-shift tech */}
-          {isAdmin && team.length > 0 && (
-            <>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, marginBottom: 14 }}>
-                <Stat label="On shift" value={team.length} />
-                <Stat label="Opened"   value={sum("opened")} />
-                <Stat label="Closed"   value={sum("closed")} color="#7EEFC4" />
-                <Stat label="Updated"  value={`${sum("updated")}/${sum("total")}`} />
-              </div>
-              {team.map(m => (
-                <div key={m.name + m.started_at} className="card" style={{ padding: "14px 16px", marginBottom: 10 }}>
-                  <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 12 }}>
-                    <div style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 700, color: "var(--text)" }}>{m.name}</div>
-                    <div style={{ fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap" }}>On shift {fmtTime(m.started_at)}</div>
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
-                    <Stat label="Tickets opened" value={m.opened ?? 0} small />
-                    <Stat label="Tickets closed" value={m.closed ?? 0} color="#7EEFC4" small />
-                    <Stat label="Assigned updated" value={`${m.updated}/${m.total}`}
-                      color={m.total > 0 && m.updated === m.total ? "#7EEFC4" : "#FFB627"} small />
-                  </div>
-                </div>
-              ))}
-              <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6, marginTop: 6 }}>
-                Opened and closed count Christmas tickets for this day. "Assigned updated" is how many of the
-                tickets handed to them at shift start have had an update added.
-              </div>
-            </>
-          )}
+            {isShowTech ? (
+              <>Every ticket below <strong>must be reviewed during today's shift</strong>. Add an update to
+                <strong> each ticket</strong> stating its <strong>current status</strong> and
+                <strong> what troubleshooting took place</strong>.</>
+            ) : (
+              <>Work each of these work orders <strong>during today's shift</strong>. Add an update with
+                <strong> what you found and did</strong>, or <strong>close it</strong> if it's fixed.</>
+            )}
+          </div>
 
           {/* Not on shift yet */}
-          {isShowTech && !onShift && (
+          {!onShift && (
             <div className="card" style={{ padding: "20px 18px", textAlign: "center", marginBottom: 16 }}>
               <div style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.6, marginBottom: 14 }}>
-                You haven't started your shift yet. Starting your shift assigns you about a quarter of the
-                open Christmas tickets.
+                You haven't started your shift yet. Starting it assigns you{" "}
+                {isShowTech ? "about a quarter of the open Christmas tickets" : "5 open work orders"}.
               </div>
               {error && <div style={{ fontSize: 13, color: "#f87171", marginBottom: 10 }}>{error}</div>}
               <button className="btn primary" style={{ width: "100%", padding: "13px 0", fontSize: 15, fontWeight: 700 }}
                 onClick={startShift} disabled={starting}>
-                {starting ? "Starting shift…" : "Start shift & get my tickets"}
+                {starting ? "Starting shift…" : "Start shift & get my tasks"}
               </button>
             </div>
           )}
 
-          {/* Progress */}
+          {/* My progress */}
           {onShift && tasks.length > 0 && (
             <div className="card" style={{ padding: "13px 16px", marginBottom: 14 }}>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
-                <span style={{ color: "var(--text)" }}>{allDone ? "✅ All tickets updated" : "Tickets updated"}</span>
+                <span style={{ color: "var(--text)" }}>{allDone ? "✅ All tasks done" : "My progress"}</span>
                 <span style={{ color: allDone ? "#7EEFC4" : "#FFB627" }}>{done} of {tasks.length}</span>
               </div>
-              <div style={{ height: 6, borderRadius: 3, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
-                <div style={{ width: `${(done / tasks.length) * 100}%`, height: "100%", borderRadius: 3, background: allDone ? "#2EE8A0" : "#FFB627" }} />
-              </div>
+              <Bar done={done} total={tasks.length} />
             </div>
           )}
 
           {onShift && tasks.length === 0 && (
             <div className="card" style={{ padding: 24, textAlign: "center", marginBottom: 16 }}>
-              <div style={{ fontSize: 30, marginBottom: 8 }}>🎄</div>
+              <div style={{ fontSize: 30, marginBottom: 8 }}>{isShowTech ? "🎄" : "🔧"}</div>
               <div style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.6 }}>
-                You're on shift, but there were no unclaimed open Christmas tickets to assign.
-                Walk the park and log anything you find.
+                You're on shift, but there were no unclaimed open {isShowTech ? "Christmas tickets" : "work orders"} to assign.
               </div>
             </div>
           )}
 
-          {/* Task list */}
-          {tasks.map(t => {
-            const fixed = t.status === "fixed";
+          {tasks.map(t => <TaskCard key={t.kind + t.ticket_id} t={t} />)}
+        </>
+      )}
+
+      {/* Everyone on shift */}
+      {state === "ready" && (
+        <div style={{ marginTop: viewingToday ? 26 : 0 }}>
+          <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 10 }}>
+            On shift {viewingToday ? "today" : "this day"}
+          </div>
+          {team.length === 0 ? (
+            <div className="card" style={{ padding: 20, textAlign: "center", fontSize: 14, color: "var(--muted)" }}>
+              Nobody started a shift {viewingToday ? "yet today" : "on this day"}.
+            </div>
+          ) : team.map(m => {
+            const isOpen = !!open[m.employee_id];
             return (
-              <Link key={t.ticket_id} to={`/christmas/${t.ticket_id}`} className="card" style={{
-                display: "block", textDecoration: "none", padding: "14px 16px", marginBottom: 10,
-                borderColor: t.updated ? "rgba(46,232,160,0.35)" : "rgba(255,182,39,0.35)",
-              }}>
-                <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>
-                      #{t.ticket_id} — {t.location}
+              <div key={m.employee_id} className="card" style={{ padding: "12px 14px", marginBottom: 8 }}>
+                <button type="button" onClick={() => setOpen(o => ({ ...o, [m.employee_id]: !o[m.employee_id] }))}
+                  style={{ all: "unset", display: "block", width: "100%", cursor: "pointer" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                    <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700, color: "var(--text)" }}>
+                      {m.name}{m.is_me ? " (you)" : ""}
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, lineHeight: 1.5, overflowWrap: "anywhere" }}>
-                      {t.description}
-                    </div>
-                    <div style={{ fontSize: 11, color: "var(--muted2, var(--muted))", marginTop: 6 }}>
-                      Reported {fmtDay(t.created_at)} by {t.reported_by}{fixed ? " · Marked fixed" : ""}
-                    </div>
+                    <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 20,
+                      background: m.role === "show_tech" ? "rgba(46,232,160,0.14)" : "rgba(92,107,255,0.18)",
+                      color: m.role === "show_tech" ? "#7EEFC4" : "#a5b4fc" }}>{roleLabel(m.role)}</span>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: m.total > 0 && m.done === m.total ? "#7EEFC4" : "var(--muted)", whiteSpace: "nowrap" }}>
+                      {m.done}/{m.total}
+                    </span>
+                    <span style={{ fontSize: 12, color: "var(--muted)" }}>{isOpen ? "▲" : "▼"}</span>
                   </div>
-                  <span style={{
-                    flexShrink: 0, fontSize: 11, fontWeight: 700, padding: "4px 10px", borderRadius: 20, whiteSpace: "nowrap",
-                    background: t.updated ? "rgba(126,239,196,0.15)" : "rgba(255,182,39,0.12)",
-                    color: t.updated ? "#7EEFC4" : "#FFB627",
-                  }}>
-                    {t.updated ? "✓ Updated" : "Needs update"}
-                  </span>
-                </div>
-                {t.last_update ? (
-                  <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.07)", fontSize: 12, color: "var(--muted)", lineHeight: 1.5, overflowWrap: "anywhere" }}>
-                    <strong style={{ color: "var(--text)" }}>{t.last_update.author}</strong> · {fmtTime(t.last_update.created_at)} — {t.last_update.body}
+                  <Bar done={m.done} total={m.total} />
+                  <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 6 }}>
+                    Started {fmtTime(m.started_at)}
+                    {isAdmin && m.role === "show_tech" && m.opened != null && ` · Christmas tickets opened ${m.opened} · closed ${m.closed ?? 0}`}
                   </div>
-                ) : (
-                  <div style={{ marginTop: 10, fontSize: 12, fontWeight: 600, color: "#FFB627" }}>
-                    Tap to open the ticket and add your update →
+                </button>
+                {isOpen && (
+                  <div style={{ marginTop: 10, borderTop: "1px solid rgba(255,255,255,0.07)", paddingTop: 6 }}>
+                    {(m.tasks || []).length === 0 ? (
+                      <div style={{ fontSize: 12, color: "var(--muted)", padding: "6px 0" }}>No tasks assigned.</div>
+                    ) : (m.tasks || []).map(t => (
+                      <Link key={t.kind + t.ticket_id} to={t.link} style={{ display: "flex", gap: 8, alignItems: "baseline", padding: "6px 0", textDecoration: "none" }}>
+                        <span style={{ color: t.done ? "#7EEFC4" : "#FFB627", fontWeight: 700 }}>{t.done ? "✓" : "○"}</span>
+                        <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: "var(--text)", overflowWrap: "anywhere" }}>
+                          {t.title}{t.location && t.kind === "work_order" ? <span style={{ color: "var(--muted)" }}> · {t.location}</span> : null}
+                        </span>
+                        {t.closed && <span style={{ fontSize: 11, color: "#7EEFC4", whiteSpace: "nowrap" }}>Closed</span>}
+                      </Link>
+                    ))}
                   </div>
                 )}
-              </Link>
+              </div>
             );
           })}
-
-          {/* Who is on shift */}
-          {!isAdmin && team.length > 0 && (
-            <div style={{ marginTop: 24 }}>
-              <div style={{ fontSize: 12, color: "var(--muted)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 10 }}>
-                On shift today
-              </div>
-              <div className="card" style={{ padding: "4px 16px" }}>
-                {team.map((m, i) => (
-                  <div key={m.name + m.started_at} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderTop: i ? "1px solid rgba(255,255,255,0.07)" : undefined }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>{m.name}{m.is_me ? " (you)" : ""}</div>
-                      <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>Started {fmtTime(m.started_at)}</div>
-                    </div>
-                    <div style={{ fontSize: 12, fontWeight: 700, whiteSpace: "nowrap", color: m.total > 0 && m.updated === m.total ? "#7EEFC4" : "var(--muted)" }}>
-                      {m.updated} of {m.total} updated
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {!isShowTech && team.length === 0 && (
-            <div className="card" style={{ padding: 24, textAlign: "center", fontSize: 14, color: "var(--muted)" }}>
-              No show techs started a shift {viewingToday ? "today" : "on this day"}.
-            </div>
-          )}
-        </>
+        </div>
       )}
     </div>
   );
 }
 
-function Stat({ label, value, color, small }: { label: string; value: React.ReactNode; color?: string; small?: boolean }) {
+export function Bar({ done, total }: { done: number; total: number }) {
+  const pct = total > 0 ? (done / total) * 100 : 0;
+  const full = total > 0 && done === total;
   return (
-    <div style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 10, padding: small ? "9px 8px" : "11px 8px", textAlign: "center" }}>
-      <div style={{ fontSize: small ? 18 : 20, fontWeight: 800, color: color || "var(--text)", lineHeight: 1.1 }}>{value}</div>
-      <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em", color: "var(--muted)", marginTop: 4 }}>{label}</div>
+    <div style={{ height: 6, borderRadius: 3, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
+      <div style={{ width: `${pct}%`, height: "100%", borderRadius: 3, background: full ? "#2EE8A0" : "#FFB627" }} />
     </div>
+  );
+}
+
+function TaskCard({ t }: { t: Task }) {
+  const status = t.closed ? "✓ Closed" : t.updated ? "✓ Updated" : "Needs work";
+  return (
+    <Link to={t.link} className="card" style={{
+      display: "block", textDecoration: "none", padding: "14px 16px", marginBottom: 10,
+      borderColor: t.done ? "rgba(46,232,160,0.35)" : "rgba(255,182,39,0.35)",
+    }}>
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)", overflowWrap: "anywhere" }}>
+            {t.kind === "xmas" ? `#${t.ticket_id} — ${t.title}` : t.title}
+          </div>
+          {t.kind === "work_order" && t.location && (
+            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>📍 {t.location}</div>
+          )}
+          {t.description && (
+            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, lineHeight: 1.5, overflowWrap: "anywhere",
+              display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+              {t.description}
+            </div>
+          )}
+          {t.created_at && (
+            <div style={{ fontSize: 11, color: "var(--muted2, var(--muted))", marginTop: 6 }}>
+              Reported {fmtDay(t.created_at)}{t.reported_by ? ` by ${t.reported_by}` : ""}
+            </div>
+          )}
+        </div>
+        <span style={{
+          flexShrink: 0, fontSize: 11, fontWeight: 700, padding: "4px 10px", borderRadius: 20, whiteSpace: "nowrap",
+          background: t.done ? "rgba(126,239,196,0.15)" : "rgba(255,182,39,0.12)",
+          color: t.done ? "#7EEFC4" : "#FFB627",
+        }}>{status}</span>
+      </div>
+      {t.last_update ? (
+        <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.07)", fontSize: 12, color: "var(--muted)", lineHeight: 1.5, overflowWrap: "anywhere" }}>
+          <strong style={{ color: "var(--text)" }}>{t.last_update.author}</strong> · {fmtTime(t.last_update.created_at)} — {t.last_update.body}
+        </div>
+      ) : !t.closed && (
+        <div style={{ marginTop: 10, fontSize: 12, fontWeight: 600, color: "#FFB627" }}>
+          Tap to open and add your update →
+        </div>
+      )}
+    </Link>
   );
 }

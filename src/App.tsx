@@ -32,6 +32,7 @@ import XmasTicketNew from "./pages/XmasTicketNew";
 import XmasTicketDetail from "./pages/XmasTicketDetail";
 import DailySignOffs from "./pages/DailySignOffs";
 import TodaysTasks from "./pages/TodaysTasks";
+import StartShift from "./pages/StartShift";
 import RequestStatus from "./pages/RequestStatus";
 import Inventory from "./pages/Inventory";
 import InventoryNew from "./pages/InventoryNew";
@@ -161,6 +162,7 @@ export default function App() {
 
         <Route path="/daily-signoffs" element={<RequireAuth><DailySignOffs /></RequireAuth>} />
         <Route path="/todays-tasks" element={<RequireAuth><TodaysTasks /></RequireAuth>} />
+        <Route path="/start-shift" element={<RequireAuth><StartShift /></RequireAuth>} />
         {/* Old fountain link (still in earlier GroupMe messages) goes to the merged page */}
         <Route path="/fountain-ack" element={<Navigate to="/daily-signoffs" replace />} />
 

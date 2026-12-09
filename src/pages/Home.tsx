@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import { skippedShiftToday } from "./StartShift";
 import ParkHours from "../components/ParkHours";
 import { listTickets, listProjects, getTodayBeo, getDocsUrl } from "../lib/api";
-import { getProfile, getRole } from "../lib/auth";
+import { getProfile, getRole, getToken } from "../lib/auth";
 
 const DISMISSED_KEY = "swoems_dismissed_ticket_reminders";
 
@@ -75,6 +76,23 @@ function dismissTicket(id: string) {
 
 export default function Home() {
   const profile = getProfile();
+  const navigate = useNavigate();
+  const [myTasks, setMyTasks] = useState<{ total: number; done: number; onShift: boolean } | null>(null);
+
+  // First visit of the day: start a shift (unless they said they're not working today).
+  useEffect(() => {
+    (async () => {
+      try {
+        const token = getToken();
+        const res = await fetch("/api/shift-tasks", { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+        const data = await res.json();
+        if (!data?.ok) return;
+        const list: any[] = data.tasks || [];
+        setMyTasks({ total: list.length, done: list.filter(t => t.done).length, onShift: !!data.on_shift });
+        if (!data.on_shift && !skippedShiftToday()) navigate("/start-shift", { replace: true });
+      } catch { /* the dashboard still works without it */ }
+    })();
+  }, []);
   const [assigned, setAssigned] = useState<any[]>([]);
 
   // Ticket reminder popup
@@ -341,6 +359,9 @@ export default function Home() {
       )}
 
       <div className="home-grid">
+        <Tile to="/todays-tasks" icon="📋" title="Today's Tasks"
+          desc={myTasks?.onShift ? (myTasks.total ? `${myTasks.done} of ${myTasks.total} work orders done` : "No work orders assigned") : "Start your shift & see your day"}
+          accent="rgba(255,182,39,0.16)" />
         <Tile to="/tickets/new"  icon="🔧" title="New Work Order"  desc="Log a new work order"              accent="rgba(92,107,255,0.18)" />
         <Tile to="/tickets"      icon="📋" title="Work Orders"     desc="View & manage all work orders"      accent="rgba(46,232,160,0.12)" />
         <Tile to="/events"       icon="🎪" title="Events"          desc="BEO calendar & setup tracking"      accent="rgba(255,84,84,0.13)" />
@@ -349,9 +370,6 @@ export default function Home() {
         <Tile to="/inventory"    icon="🗂️" title="Inventory"       desc="Track equipment & gear status"      accent="rgba(46,232,160,0.12)" />
         <Tile to="/christmas"    icon="🎄" title="Christmas"       desc="Holiday lights & decor tickets"     accent="rgba(46,232,160,0.15)" />
         <Tile to="/daily-signoffs" icon="✅" title="Daily Sign Offs" desc="Lake fountains & Snow Moments"      accent="rgba(92,107,255,0.18)" />
-        {getRole() === "admin" && (
-          <Tile to="/todays-tasks" icon="📊" title="Show Tech Progress" desc="Tickets opened & closed by who's on shift" accent="rgba(46,232,160,0.15)" />
-        )}
         {getRole() === "admin" && (
           <Tile to="/admin" icon="🛡️" title="Admin" desc="User management & settings" accent="rgba(255,182,39,0.15)" />
         )}

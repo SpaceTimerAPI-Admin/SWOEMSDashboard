@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import ParkHours from "../components/ParkHours";
+import ParkMap, { MapTicket } from "../components/ParkMap";
 
 const REFRESH_MS = 60_000;
 const TZ = "America/New_York";
@@ -25,15 +26,6 @@ function fmtFull(iso: string) {
 function nowDisplay() {
   return new Date().toLocaleString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
 }
-function fmtShift(t: string | null) {
-  if (!t) return "";
-  // If already formatted (e.g. "7:00 AM") return as-is
-  if (t.includes("AM") || t.includes("PM")) return t;
-  const [h, m] = t.split(":").map(Number);
-  const ampm = h >= 12 ? "PM" : "AM";
-  return `${h % 12 || 12}:${String(m).padStart(2, "0")}${ampm}`;
-}
-
 
 async function fetchDashboard() {
   const res = await fetch("/api/office-dashboard");
@@ -48,7 +40,7 @@ function TicketModal({ ticket, onClose, isClosed }: { ticket: any; onClose: () =
   const comments: any[] = ticket.comments || [];
 
   return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.8)", zIndex: 200, display: "flex", alignItems: "center", justifyContent: "center", padding: 32 }}>
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.8)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 32 }}>
       <div onClick={e => e.stopPropagation()} style={{
         background: "#0f1117", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 16,
         width: "100%", maxWidth: 560, maxHeight: "85vh", display: "flex", flexDirection: "column",
@@ -154,6 +146,8 @@ export default function OfficeDashboard() {
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [selectedTicket, setSelectedTicket] = useState<any>(null);
   const [selectedIsClosed, setSelectedIsClosed] = useState(false);
+  const [selectedXmas, setSelectedXmas] = useState<MapTicket | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const timerRef = useRef<any>(null);
   const clockRef = useRef<any>(null);
 
@@ -180,47 +174,12 @@ export default function OfficeDashboard() {
   }
 
   const stats        = data?.stats || {};
-  const groupme      = data?.groupme || [];
   const closedToday  = data?.closed_today || [];
-  const shiftLog     = data?.shift_log || [];
-  const needsUpdate  = data?.needs_update || [];
   const tagBreakdown = stats.tag_breakdown || {};
   const totalOpen    = stats.open || 0;
   const beoEvents    = data?.beo_events || [];
-
-  // Shift log add form state
-  const [logNote, setLogNote] = useState("");
-  const [logSaving, setLogSaving] = useState(false);
-  const [logError, setLogError] = useState<string | null>(null);
-
-  async function submitShiftLog(e: React.FormEvent) {
-    e.preventDefault();
-    const note = logNote.trim();
-    if (!note) return;
-    setLogSaving(true);
-    setLogError(null);
-    try {
-      const res = await fetch("/api/dashboard-shift-log-add", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note }),
-      });
-      const json = await res.json();
-      if (!json.ok) throw new Error(json.error || "Failed to save");
-      setLogNote("");
-      // Optimistically prepend the new entry
-      if (json.entry) {
-        setData((prev: any) => prev ? {
-          ...prev,
-          shift_log: [json.entry, ...(prev.shift_log || [])],
-        } : prev);
-      }
-    } catch (err: any) {
-      setLogError(err?.message || "Failed to save");
-    } finally {
-      setLogSaving(false);
-    }
-  }
+  const onShift: any[]   = data?.on_shift || [];
+  const xmasOpen: MapTicket[] = data?.xmas_open || [];
 
   return (
     <div style={{ position: "fixed", inset: 0, background: "#06080f", fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", color: "#e5e7eb", overflow: "hidden", display: "flex", flexDirection: "column" }}>
@@ -286,10 +245,10 @@ export default function OfficeDashboard() {
           <div style={{ fontSize: 13, color: "#6b7280" }}>Loading dashboard…</div>
         </div>
       ) : (
-        /* ── MAIN 4-COLUMN GRID ─────────────────────────────────────────── */
-        <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1.3fr 1fr 1fr 1fr", gap: 0, minHeight: 0, overflow: "hidden" }}>
+        /* ── MAIN 3-COLUMN GRID ─────────────────────────────────────────── */
+        <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1.15fr 2fr 1fr", gap: 0, minHeight: 0, overflow: "hidden" }}>
 
-          {/* COL 1: BEO Events + Shift Log — PRIMARY */}
+          {/* COL 1: Events Today + On Shift Today */}
           <div style={{ display: "flex", flexDirection: "column", borderRight: "2px solid rgba(251,191,36,0.2)", overflow: "hidden", background: "rgba(251,191,36,0.02)" }}>
 
             {/* BEO Events — always shown */}
@@ -330,131 +289,70 @@ export default function OfficeDashboard() {
               </div>
             </>
 
-            {/* Shift Log header */}
+            {/* On Shift Today */}
             <div style={{ padding: "8px 14px 6px", borderBottom: "1px solid rgba(251,191,36,0.15)", flexShrink: 0, display: "flex", alignItems: "center", gap: 7 }}>
-              <span style={{ fontSize: 14 }}>📓</span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: "#fde68a" }}>Shift Log</span>
-              <span style={{ fontSize: 10, color: "#4b5563", marginLeft: "auto" }}>{shiftLog.length} entries today</span>
+              <span style={{ fontSize: 14 }}>👥</span>
+              <span style={{ fontSize: 12, fontWeight: 700, color: "#fde68a" }}>On Shift Today</span>
+              <span style={{ fontSize: 10, color: "#4b5563", marginLeft: "auto" }}>
+                {onShift.length} on shift{onShift.length ? ` · ${onShift.reduce((n, m) => n + m.done, 0)}/${onShift.reduce((n, m) => n + m.total, 0)} tasks done` : ""}
+              </span>
             </div>
-
-            {/* Log entries */}
             <div style={{ flex: 1, overflowY: "auto", padding: "8px 12px", display: "flex", flexDirection: "column", gap: 7 }}>
-              {shiftLog.length === 0
-                ? <div style={{ fontSize: 12, color: "#4b5563", textAlign: "center", paddingTop: 20 }}>No shift notes yet today</div>
-                : shiftLog.map((e: any) => (
-                  <div key={e.id} style={{ background: "rgba(251,191,36,0.07)", border: "1px solid rgba(251,191,36,0.12)", borderRadius: 9, padding: "9px 12px", borderLeft: "3px solid rgba(251,191,36,0.5)" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>
-                      <span style={{ fontSize: 12, fontWeight: 700, color: "#fde68a" }}>{e.employee_name}</span>
-                      <span style={{ fontSize: 9, color: "#6b7280" }}>{fmtTime(e.created_at)}</span>
-                    </div>
-                    <div style={{ fontSize: 13, color: "#d1d5db", lineHeight: 1.55, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-                      {e.note}
-                    </div>
-                  </div>
-                ))}
-            </div>
-
-            {/* Add shift log entry */}
-            <div style={{ padding: "10px 12px", borderTop: "1px solid rgba(251,191,36,0.15)", flexShrink: 0, background: "rgba(0,0,0,0.3)" }}>
-              <form onSubmit={submitShiftLog} style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                <textarea
-                  value={logNote}
-                  onChange={e => setLogNote(e.target.value)}
-                  placeholder="Add a shift note… (posts as EMS Shop Dashboard)"
-                  rows={2}
-                  style={{
-                    width: "100%", boxSizing: "border-box", background: "rgba(255,255,255,0.06)",
-                    border: "1px solid rgba(251,191,36,0.2)", borderRadius: 8, color: "#e5e7eb",
-                    fontSize: 12, padding: "8px 10px", resize: "none", fontFamily: "inherit",
-                    outline: "none",
-                  }}
-                  onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { void submitShiftLog(e as any); } }}
-                />
-                {logError && <div style={{ fontSize: 10, color: "#f87171" }}>⚠ {logError}</div>}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 9, color: "#4b5563" }}>Cmd+Enter to submit · Posts as "EMS Shop Dashboard"</span>
-                  <button type="submit" disabled={logSaving || !logNote.trim()} style={{
-                    background: logSaving || !logNote.trim() ? "rgba(251,191,36,0.15)" : "rgba(251,191,36,0.3)",
-                    border: "1px solid rgba(251,191,36,0.3)", borderRadius: 7, color: "#fde68a",
-                    fontSize: 11, fontWeight: 700, padding: "5px 14px", cursor: logSaving || !logNote.trim() ? "not-allowed" : "pointer",
-                  }}>
-                    {logSaving ? "Saving…" : "Log Note"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-
-          {/* COL 2: GroupMe */}
-          <div style={{ display: "flex", flexDirection: "column", borderRight: "1px solid rgba(255,255,255,0.06)", overflow: "hidden" }}>
-            <div style={{ padding: "10px 14px 8px", borderBottom: "1px solid rgba(255,255,255,0.06)", flexShrink: 0, display: "flex", alignItems: "center", gap: 7 }}>
-              <span style={{ fontSize: 14 }}>💬</span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: "#e5e7eb" }}>GroupMe</span>
-              <span style={{ fontSize: 10, color: "#4b5563", marginLeft: "auto" }}>{groupme.length} messages</span>
-            </div>
-            <div style={{ flex: 1, overflowY: "auto", padding: "8px 10px", display: "flex", flexDirection: "column", gap: 5 }}>
-              {groupme.length === 0
-                ? <div style={{ fontSize: 11, color: "#4b5563", textAlign: "center", paddingTop: 16 }}>No recent messages</div>
-                : groupme.map((m: any) => (
-                  <div key={m.id} style={{ background: "rgba(255,255,255,0.04)", borderRadius: 7, padding: "7px 9px", borderLeft: "2px solid rgba(129,140,248,0.4)" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: "#c7d2fe" }}>{m.sender}</span>
-                      <span style={{ fontSize: 9, color: "#374151" }}>{fmtTime(m.created_at)}</span>
-                    </div>
-                    <div style={{ fontSize: 11, color: "#9ca3af", lineHeight: 1.45, wordBreak: "break-word" }}>
-                      {m.text.length > 160 ? m.text.slice(0, 157) + "…" : m.text}
-                    </div>
-                  </div>
-                ))}
-            </div>
-          </div>
-
-          {/* COL 3: Needs Update */}
-          <div style={{ display: "flex", flexDirection: "column", borderRight: "1px solid rgba(255,255,255,0.06)", overflow: "hidden" }}>
-            <div style={{ padding: "10px 14px 8px", borderBottom: "1px solid rgba(255,255,255,0.06)", flexShrink: 0, display: "flex", alignItems: "center", gap: 7 }}>
-              <span style={{ fontSize: 14 }}>⚠️</span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: "#e5e7eb" }}>Needs Update</span>
-              <span style={{ fontSize: 10, color: "#4b5563", marginLeft: "auto" }}>{needsUpdate.length} stale</span>
-            </div>
-            <div style={{ flex: 1, overflowY: "auto", padding: "8px 10px", display: "flex", flexDirection: "column", gap: 5 }}>
-              {needsUpdate.length === 0
-                ? <div style={{ fontSize: 11, color: "#4b5563", textAlign: "center", paddingTop: 16 }}>✓ All recently updated</div>
-                : needsUpdate.map((t: any) => {
-                  const tc = TAG_COLORS[t.tag] || TAG_COLORS.Misc;
+              {onShift.length === 0
+                ? <div style={{ fontSize: 12, color: "#4b5563", textAlign: "center", paddingTop: 20 }}>Nobody has started a shift yet today</div>
+                : onShift.map((m: any) => {
+                  const isOpen = !!expanded[m.id];
+                  const pct = m.total > 0 ? (m.done / m.total) * 100 : 0;
+                  const full = m.total > 0 && m.done === m.total;
+                  const isST = m.role === "show_tech";
                   return (
-                    <div key={t.id} onClick={() => openTicket(t, false)}
-                      style={{ background: "rgba(255,255,255,0.04)", borderRadius: 8, padding: "8px 10px", borderLeft: `3px solid ${t.is_overdue ? "#f87171" : "#f59e0b"}`, cursor: "pointer", transition: "background 0.12s" }}
-                      onMouseEnter={e => (e.currentTarget.style.background = "rgba(255,255,255,0.09)")}
-                      onMouseLeave={e => (e.currentTarget.style.background = "rgba(255,255,255,0.04)")}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 6 }}>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 12, fontWeight: 600, color: "#e5e7eb", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.title}</div>
-                          <div style={{ fontSize: 10, color: "#6b7280", marginTop: 1 }}>
-                            {t.location && <span>📍 {t.location}</span>}
-                            {t.assigned_name && <span style={{ marginLeft: 5 }}>· {t.assigned_name}</span>}
-                          </div>
-                          <div style={{ fontSize: 9, color: "#78350f", marginTop: 3 }}>
-                            No update for <strong style={{ color: "#fbbf24" }}>{t.days_since_update >= 1 ? `${Math.floor(t.days_since_update)}d` : "< 1d"}</strong>
-                            {` · ${t.comment_count} comment${t.comment_count !== 1 ? "s" : ""}`}
-                          </div>
+                    <div key={m.id} style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 9, padding: "9px 11px" }}>
+                      <div onClick={() => setExpanded(e => ({ ...e, [m.id]: !e[m.id] }))} style={{ cursor: "pointer" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 6 }}>
+                          <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: "#f3f4f6", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.name}</span>
+                          <span style={{ fontSize: 9, fontWeight: 700, padding: "1px 7px", borderRadius: 99, background: isST ? "rgba(52,211,153,0.15)" : "rgba(129,140,248,0.18)", color: isST ? "#6ee7b7" : "#a5b4fc" }}>{isST ? "Show Tech" : "EMS"}</span>
+                          <span style={{ fontSize: 12, fontWeight: 800, color: full ? "#34d399" : "#fbbf24", minWidth: 30, textAlign: "right" }}>{m.done}/{m.total}</span>
+                          <span style={{ fontSize: 9, color: "#4b5563" }}>{isOpen ? "▲" : "▼"}</span>
                         </div>
-                        <div style={{ flexShrink: 0, textAlign: "right" }}>
-                          <span style={{ fontSize: 9, fontWeight: 600, padding: "1px 5px", borderRadius: 99, background: tc.bg, color: tc.text, display: "block" }}>{t.tag || "Misc"}</span>
-                          {t.is_overdue
-                            ? <div style={{ fontSize: 9, color: "#f87171", marginTop: 2, fontWeight: 700 }}>OVERDUE</div>
-                            : <div style={{ fontSize: 9, color: "#4b5563", marginTop: 2 }}>{t.hours_left > 0 ? `${t.hours_left}h left` : "due soon"}</div>}
+                        <div style={{ height: 6, background: "rgba(255,255,255,0.07)", borderRadius: 3, overflow: "hidden" }}>
+                          <div style={{ width: `${pct}%`, height: "100%", background: full ? "#34d399" : "#fbbf24", borderRadius: 3, transition: "width .4s" }} />
                         </div>
+                        <div style={{ fontSize: 9, color: "#4b5563", marginTop: 4 }}>Started {fmtTime(m.started_at)}</div>
                       </div>
+                      {isOpen && (
+                        <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid rgba(255,255,255,0.06)", display: "flex", flexDirection: "column", gap: 4 }}>
+                          {(m.tasks || []).length === 0
+                            ? <div style={{ fontSize: 11, color: "#4b5563" }}>No tasks assigned</div>
+                            : m.tasks.map((t: any) => (
+                              <div key={t.kind + t.id} style={{ display: "flex", gap: 6, alignItems: "baseline", fontSize: 11 }}>
+                                <span style={{ color: t.done ? "#34d399" : "#fbbf24", fontWeight: 700 }}>{t.done ? "✓" : "○"}</span>
+                                <span style={{ flex: 1, minWidth: 0, color: t.done ? "#9ca3af" : "#e5e7eb", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                  {t.kind === "xmas" ? `🎄 #${t.id} ${t.title}` : t.title}
+                                  {t.location ? <span style={{ color: "#6b7280" }}> · {t.location}</span> : null}
+                                </span>
+                                {t.closed && <span style={{ fontSize: 9, color: "#34d399" }}>Closed</span>}
+                              </div>
+                            ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
             </div>
-            <div style={{ padding: "7px 12px", borderTop: "1px solid rgba(255,255,255,0.05)", flexShrink: 0 }}>
-              <div style={{ fontSize: 9, color: "#374151", textAlign: "center" }}>📱 Tap a ticket · Log in at swoems.com to update</div>
-            </div>
           </div>
 
-          {/* COL 4: Completed Today */}
+          {/* COL 2: Park map — open Christmas tickets */}
+          <div style={{ display: "flex", flexDirection: "column", borderRight: "1px solid rgba(255,255,255,0.06)", overflow: "hidden" }}>
+            <div style={{ padding: "10px 14px 8px", borderBottom: "1px solid rgba(255,255,255,0.06)", flexShrink: 0, display: "flex", alignItems: "center", gap: 7 }}>
+              <span style={{ fontSize: 14 }}>🗺️</span>
+              <span style={{ fontSize: 12, fontWeight: 700, color: "#e5e7eb" }}>Park Map</span>
+              <span style={{ fontSize: 10, color: "#fca5a5", fontWeight: 600, marginLeft: 6 }}>🎄 {xmasOpen.length} open Christmas ticket{xmasOpen.length === 1 ? "" : "s"}</span>
+              <span style={{ fontSize: 10, color: "#4b5563", marginLeft: "auto" }}>Tap a pin for details</span>
+            </div>
+            <ParkMap tickets={xmasOpen} onSelect={setSelectedXmas} />
+          </div>
+
+          {/* COL 3: Completed Today */}
           <div style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <div style={{ padding: "10px 14px 8px", borderBottom: "1px solid rgba(255,255,255,0.06)", flexShrink: 0, display: "flex", alignItems: "center", gap: 7 }}>
               <span style={{ fontSize: 14 }}>✅</span>
@@ -497,7 +395,7 @@ export default function OfficeDashboard() {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 16px", background: "rgba(0,0,0,0.6)", borderTop: "1px solid rgba(255,255,255,0.05)", flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#34d399", boxShadow: "0 0 6px rgba(52,211,153,0.6)", animation: "pulse 2s infinite" }} />
-          <span style={{ fontSize: 9, color: "#374151" }}>Live · Refreshes every 60s · Click any work order to view details · Updates require mobile login</span>
+          <span style={{ fontSize: 9, color: "#374151" }}>Live · Refreshes every 60s · Tap a name to see their tasks · Tap a map pin or completed item for details</span>
         </div>
         <span style={{ fontSize: 9, color: "#1f2937" }}>SWOEMS © SeaWorld Entertainment</span>
       </div>
@@ -506,6 +404,7 @@ export default function OfficeDashboard() {
       {selectedTicket && (
         <TicketModal ticket={selectedTicket} isClosed={selectedIsClosed} onClose={() => setSelectedTicket(null)} />
       )}
+      {selectedXmas && <XmasModal ticket={selectedXmas} onClose={() => setSelectedXmas(null)} />}
 
       <style>{`
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
@@ -513,6 +412,42 @@ export default function OfficeDashboard() {
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 2px; }
       `}</style>
+    </div>
+  );
+}
+
+// ── Christmas ticket modal (from a map pin) ──────────────────────────────────
+function XmasModal({ ticket, onClose }: { ticket: MapTicket; onClose: () => void }) {
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.8)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 32 }}>
+      <div onClick={e => e.stopPropagation()} style={{
+        background: "#0f1117", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 16,
+        width: "100%", maxWidth: 520, maxHeight: "85vh", display: "flex", flexDirection: "column",
+        boxShadow: "0 24px 80px rgba(0,0,0,0.7)", overflow: "hidden",
+      }}>
+        <div style={{ padding: "16px 20px", borderBottom: "1px solid rgba(255,255,255,0.08)", display: "flex", alignItems: "flex-start", gap: 12 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: "#fca5a5", textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 4 }}>🎄 Christmas ticket #{ticket.id} · Open</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: "#f3f4f6" }}>{ticket.location || "No location given"}</div>
+            <div style={{ fontSize: 11, color: "#6b7280", marginTop: 4 }}>
+              Reported {fmtTime(ticket.created_at)}, {new Date(ticket.created_at).toLocaleDateString("en-US", { timeZone: TZ, month: "short", day: "numeric" })}
+              {ticket.reported_by ? ` by ${ticket.reported_by}` : ""}
+            </div>
+          </div>
+          <button onClick={onClose} style={{ background: "rgba(255,255,255,0.06)", border: "none", color: "#9ca3af", borderRadius: 8, width: 32, height: 32, fontSize: 16, cursor: "pointer" }}>✕</button>
+        </div>
+        <div style={{ overflowY: "auto", padding: "16px 20px" }}>
+          {ticket.photo_url && (
+            <img src={ticket.photo_url} alt="" style={{ width: "100%", maxHeight: 320, objectFit: "contain", borderRadius: 10, background: "#000", marginBottom: 14 }} />
+          )}
+          <div style={{ fontSize: 14, color: "#d1d5db", lineHeight: 1.6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+            {ticket.description || "No description"}
+          </div>
+        </div>
+        <div style={{ padding: "10px 20px", borderTop: "1px solid rgba(255,255,255,0.06)", fontSize: 10, color: "#4b5563", textAlign: "center" }}>
+          Log in at swoems.com to update this ticket
+        </div>
+      </div>
     </div>
   );
 }

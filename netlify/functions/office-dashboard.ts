@@ -1,11 +1,14 @@
 /**
  * GET /api/office-dashboard
  * Public endpoint — no auth required.
- * Aggregates everything for the office display.
+ * Aggregates everything for the office display: stats, today's events, who is on
+ * shift with their task progress, open Christmas tickets for the park map, and
+ * work orders completed today.
  */
 import type { Handler } from "@netlify/functions";
 import { supabaseAdmin } from "./_supabase";
 import { json } from "./_shared";
+import { loadTasks } from "./_shift-tasks";
 
 const TZ = "America/New_York";
 
@@ -35,25 +38,12 @@ function todayRange() {
   return { start: start.toISOString(), end: now.toISOString() };
 }
 
-// Seeded shuffle — same order all day, rotates daily
-function seededShuffle<T>(arr: T[], seed: number): T[] {
-  const a = [...arr];
-  let s = seed;
-  for (let i = a.length - 1; i > 0; i--) {
-    s = (s * 1664525 + 1013904223) & 0xffffffff;
-    const j = Math.abs(s) % (i + 1);
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
 export const handler: Handler = async () => {
   try {
     const supabase = supabaseAdmin();
     const { start, end } = todayRange();
     const now = new Date();
     const today = todayET();
-    const daySeed = parseInt(today.replace(/-/g, ""), 10);
 
     const [
       // Counts: open tickets + open projects (combined = work orders)
@@ -65,16 +55,14 @@ export const handler: Handler = async () => {
       // Closed today
       closedTodayTicketsRes,
       closedTodayProjectsRes,
-      // Full open tickets for needs-update + detail
+      // Open tickets — for the category breakdown and staleness stat
       openTicketsDetailRes,
-      // GroupMe
-      groupmeRes,
-      // Shift log
-      shiftLogRes,
-      // Schedule
-      scheduleRes,
       // BEO events today
       beoRes,
+      // Open Christmas tickets for the park map
+      xmasRes,
+      // Who is on shift + their tasks
+      shiftData,
     ] = await Promise.all([
       supabase.from("tickets").select("id", { count: "exact", head: true }).eq("status", "open"),
       supabase.from("projects").select("id", { count: "exact", head: true }).neq("status", "closed"),
@@ -93,26 +81,8 @@ export const handler: Handler = async () => {
         .order("closed_at", { ascending: false }).limit(15),
 
       supabase.from("tickets")
-        .select(`id, title, location, details, tag, created_at, sla_due_at, sla_minutes,
-          assignee:employees!tickets_assigned_to_fkey(name),
-          ticket_comments(id, comment, created_at, employees!ticket_comments_employee_id_fkey(name)),
-          ticket_photos(id, public_url, created_at)`)
-        .eq("status", "open").order("sla_due_at", { ascending: true }),
-
-      supabase.from("groupme_messages")
-        .select("message_id, sender_name, text, created_at")
-        .not("text", "is", null).not("text", "eq", "")
-        .order("created_at", { ascending: false }).limit(40),
-
-      supabase.from("shift_log_entries")
-        .select("id, note, created_at, display_name, employees!shift_log_entries_employee_id_fkey(name, role)")
-        .gte("created_at", start).lte("created_at", end)
-        .order("created_at", { ascending: false }).limit(30),
-
-      supabase.from("schedule_entries")
-        .select("employee_name, shift_start, shift_end, all_shifts")
-        .eq("work_date", today)
-        .order("shift_start", { ascending: true, nullsFirst: false }),
+        .select("id, tag, created_at, ticket_comments(created_at)")
+        .eq("status", "open"),
 
       // BEO events today
       supabase.from("beo_events")
@@ -120,6 +90,16 @@ export const handler: Handler = async () => {
         .eq("event_date", today)
         .is("deleted_at", null)
         .order("event_name"),
+
+      supabase.from("xmas_tickets")
+        .select("id, location_friendly, description, tech_name, photo_url, lat, lon, created_at")
+        .eq("status", "open")
+        .order("created_at", { ascending: false }),
+
+      loadTasks(supabase, { id: "" }, { withTeamTasks: true }).catch((e: any) => {
+        console.error("[office-dashboard] shift data:", e?.message);
+        return { team: [] as any[] };
+      }),
     ]);
 
     const openTickets  = openTicketsCountRes.count || 0;
@@ -128,27 +108,11 @@ export const handler: Handler = async () => {
     const overdueTotal = (overdueTicketsRes.count || 0) + (overdueProjectsRes.count || 0);
     const openedToday  = openedTodayRes.count || 0;
 
-    // Process open tickets
+    // Open tickets: days since each was last updated (for the staleness stat)
     const openTicketsDetail = (openTicketsDetailRes.data || []).map((t: any) => {
-      const comments = (t.ticket_comments || []).sort((a: any, b: any) =>
-        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-      );
-      const lastComment = [...comments].reverse()[0];
-      const daysSinceUpdate = lastComment
-        ? (now.getTime() - new Date(lastComment.created_at).getTime()) / 86400000
-        : (now.getTime() - new Date(t.created_at).getTime()) / 86400000;
-      const msLeft = new Date(t.sla_due_at).getTime() - now.getTime();
-      return {
-        id: t.id, title: t.title, location: t.location, details: t.details,
-        tag: t.tag, created_at: t.created_at, sla_due_at: t.sla_due_at,
-        assigned_name: t.assignee?.name || null,
-        photos: (t.ticket_photos || []).map((p: any) => ({ id: p.id, url: p.public_url, created_at: p.created_at })),
-        comments: comments.map((c: any) => ({ id: c.id, comment: c.comment, created_at: c.created_at, employee_name: c.employees?.name || "Staff" })),
-        comment_count: comments.length,
-        days_since_update: Math.round(daysSinceUpdate * 10) / 10,
-        is_overdue: msLeft < 0,
-        hours_left: Math.round(msLeft / 3600000),
-      };
+      const last = (t.ticket_comments || []).reduce((m: number, c: any) => Math.max(m, new Date(c.created_at).getTime()), 0);
+      const since = last || new Date(t.created_at).getTime();
+      return { tag: t.tag, days_since_update: Math.round(((now.getTime() - since) / 86400000) * 10) / 10 };
     });
 
     // Tag breakdown (tickets only since projects rarely have tags)
@@ -162,11 +126,6 @@ export const handler: Handler = async () => {
     const avgAge = openTicketsDetail.length
       ? Math.round(openTicketsDetail.reduce((s, t) => s + t.days_since_update, 0) / openTicketsDetail.length * 10) / 10
       : 0;
-
-    // Needs update: stale tickets, seeded shuffle so it rotates daily
-    const needsUpdatePool = openTicketsDetail.filter(t => t.days_since_update >= 1)
-      .sort((a, b) => b.days_since_update - a.days_since_update);
-    const needsUpdate = needsUpdatePool.slice(0, 10);
 
     // Closed today — merge tickets + projects
     const closedToday = [
@@ -182,21 +141,30 @@ export const handler: Handler = async () => {
       })),
     ].sort((a, b) => new Date(b.closed_at).getTime() - new Date(a.closed_at).getTime());
 
-    const groupme = (groupmeRes.data || [])
-      .filter((m: any) => m.text?.trim())
-      .map((m: any) => ({ id: m.message_id, sender: m.sender_name || "Unknown", text: m.text, created_at: m.created_at }));
-
-    const shiftLog = (shiftLogRes.data || []).map((e: any) => ({
-      id: e.id, note: e.note, created_at: e.created_at,
-      employee_name: e.display_name || e.employees?.name || "Unknown",
-      employee_role: e.employees?.role || "ems",
+    // On shift today — public view: names, roles and task progress, tasks kept minimal.
+    const onShift = ((shiftData as any).team || []).map((m: any) => ({
+      id: m.employee_id,
+      name: m.name,
+      role: m.role,
+      started_at: m.started_at,
+      total: m.total,
+      done: m.done,
+      tasks: (m.tasks || []).map((t: any) => ({
+        kind: t.kind, id: t.ticket_id, title: t.title,
+        location: t.kind === "work_order" ? t.location : null,
+        done: t.done, closed: t.closed,
+      })),
     }));
 
-    const schedule = (scheduleRes.data || []).map((e: any) => ({
-      employee_name: e.employee_name,
-      shift_start: e.shift_start,
-      shift_end: e.shift_end,
-      all_shifts: e.all_shifts,
+    const xmasOpen = (xmasRes.data || []).map((t: any) => ({
+      id: t.id,
+      location: t.location_friendly,
+      description: t.description,
+      reported_by: t.tech_name,
+      photo_url: t.photo_url || null,
+      lat: typeof t.lat === "number" ? t.lat : (t.lat != null ? Number(t.lat) : null),
+      lon: typeof t.lon === "number" ? t.lon : (t.lon != null ? Number(t.lon) : null),
+      created_at: t.created_at,
     }));
 
     const beoEvents = (beoRes.data || []).map((ev: any) => {
@@ -225,12 +193,10 @@ export const handler: Handler = async () => {
         avg_age_days: avgAge,
         tag_breakdown: tagCounts,
       },
-      needs_update: needsUpdate,
       closed_today: closedToday,
-      groupme,
-      shift_log: shiftLog,
-      schedule,
       beo_events: beoEvents,
+      on_shift: onShift,
+      xmas_open: xmasOpen,
     });
   } catch (e: any) {
     return json({ ok: false, error: e?.message || "Server error" }, 500);

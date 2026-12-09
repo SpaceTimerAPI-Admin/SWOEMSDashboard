@@ -139,7 +139,7 @@ export default function ShowTechHome() {
 
   function applyTasks(res: any) {
     const list: any[] = res?.tasks || [];
-    setTasks({ total: list.length, updated: list.filter(t => t.updated).length });
+    setTasks({ total: list.length, updated: list.filter(t => t.done).length });
   }
 
   useEffect(() => {
@@ -163,7 +163,7 @@ export default function ShowTechHome() {
     // even if it was dismissed on this phone — acknowledging it is what starts the shift.
     async function loadShift() {
       try {
-        const res = await authFetch("/api/showtech-tasks");
+        const res = await authFetch("/api/shift-tasks");
         if (!res?.ok) return;
         if (res.on_shift) applyTasks(res); else setShowBriefing(true);
       } catch {}
@@ -177,7 +177,7 @@ export default function ShowTechHome() {
     setStarting(true);
     setStartError("");
     try {
-      const res = await authFetch("/api/showtech-shift-start", { method: "POST", body: "{}" });
+      const res = await authFetch("/api/shift-start", { method: "POST", body: "{}" });
       if (!res?.ok) { setStartError(res?.error || "Could not start your shift. Please try again."); return; }
       applyTasks(res);
       try { localStorage.setItem(BRIEFING_KEY, todayKey()); } catch {}
