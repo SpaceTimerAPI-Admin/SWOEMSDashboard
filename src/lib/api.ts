@@ -389,6 +389,10 @@ export async function adminUpdateUser(payload: { id: string; name?: string; emai
   return apiFetch("/api/admin-user-update", { method: "POST", body: payload });
 }
 
+export async function adminSignOutUser(id: string): Promise<ApiResult<{ signed_out: number }>> {
+  return apiFetch("/api/admin-user-signout", { method: "POST", body: { id } });
+}
+
 export async function getDocsUrl(): Promise<ApiResult<{ url: string }>> {
   return apiFetch("/api/docs-url", { method: "POST", body: {} });
 }

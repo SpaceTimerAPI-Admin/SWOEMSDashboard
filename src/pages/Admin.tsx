@@ -1,356 +1,579 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { adminListUsers, adminCreateUser, adminUpdateUser } from "../lib/api";
+import { adminListUsers, adminCreateUser, adminUpdateUser, adminSignOutUser } from "../lib/api";
+import { getProfile } from "../lib/auth";
+import AdminTabs from "../components/admin/AdminTabs";
+import AccountSkills from "../components/admin/AccountSkills";
+import "./admin.css";
 
-const ROLES = ["ems", "show_tech", "admin"] as const;
+type Role = "ems" | "show_tech" | "admin";
+const ROLES: Role[] = ["ems", "show_tech", "admin"];
 const ROLE_LABELS: Record<string, string> = { ems: "EMS", show_tech: "Show Tech", admin: "Admin" };
-const ROLE_COLORS: Record<string, string> = {
-  admin: "rgba(255,182,39,0.15)",
-  ems: "rgba(92,107,255,0.15)",
-  show_tech: "rgba(46,232,160,0.12)",
-};
-const ROLE_TEXT: Record<string, string> = { admin: "#FFD07A", ems: "#B0B8FF", show_tech: "#7EEFC4" };
+const ROLE_BG: Record<string, string> = { admin: "rgba(255,182,39,0.15)", ems: "rgba(92,107,255,0.16)", show_tech: "rgba(46,232,160,0.13)" };
+const ROLE_TEXT: Record<string, string> = { admin: "#FFD07A", ems: "#B9C0FF", show_tech: "#7EEFC4" };
+const ROLE_BORDER: Record<string, string> = { admin: "rgba(255,208,122,0.6)", ems: "rgba(140,150,255,0.7)", show_tech: "rgba(126,239,196,0.55)" };
 
-const EMAIL_PREFS: { key: string; label: string; desc: string }[] = [
-  { key: "email_overdue_alert",      label: "Overdue Alert",      desc: "Emailed when a ticket goes overdue" },
-  { key: "email_assigned_recap",     label: "Assigned Recap",     desc: "Daily recap of tickets assigned to them" },
-  { key: "email_assignment_notify",  label: "Assignment Notify",  desc: "Instant email when assigned a ticket" },
-  { key: "email_weekly_summary",     label: "Weekly Summary",     desc: "Weekly summary of all activity" },
-  { key: "email_sound_recap",        label: "Sound Recap",        desc: "Sound department daily recap" },
-  { key: "email_lighting_recap",     label: "Lighting Recap",     desc: "Lighting department daily recap" },
+const PREF_GROUPS: { group: string; prefs: { key: string; label: string; desc: string }[] }[] = [
+  {
+    group: "Work orders",
+    prefs: [
+      { key: "email_assignment_notify", label: "Assignment notice", desc: "Right away when a work order is assigned to them" },
+      { key: "email_assigned_recap", label: "Daily assigned recap", desc: "A daily list of work orders assigned to them" },
+      { key: "email_overdue_alert", label: "Overdue alert", desc: "When a work order goes overdue" },
+    ],
+  },
+  {
+    group: "Summaries",
+    prefs: [
+      { key: "email_weekly_summary", label: "Weekly summary", desc: "A weekly summary of all activity" },
+      { key: "email_sound_recap", label: "Sound recap", desc: "Sound department recap" },
+      { key: "email_lighting_recap", label: "Lighting recap", desc: "Lighting department recap" },
+    ],
+  },
 ];
+const PREF_KEYS = PREF_GROUPS.flatMap(g => g.prefs.map(p => p.key));
 
-function fmtDate(iso: string) {
-  if (!iso) return "Never";
-  return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
+type StatusView = "active" | "stale" | "inactive" | "all";
+const DAY = 24 * 60 * 60 * 1000;
+
+function initials(name: string) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] || "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
 }
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+function isStale(emp: any) {
+  if (!emp.is_active) return false;
+  if (!emp.last_login_at) return true;
+  return Date.now() - new Date(emp.last_login_at).getTime() > 30 * DAY;
+}
+
+function fmtWhen(iso?: string | null) {
+  if (!iso) return "Never";
+  const d = new Date(iso);
+  const now = new Date();
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (d.getTime() >= startOfToday) return `Today, ${time}`;
+  if (d.getTime() >= startOfToday - DAY) return `Yesterday, ${time}`;
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }) + `, ${time}`;
+}
+
+function blankForm() {
+  const f: any = { employee_id: "", name: "", email: "", pin: "", role: "ems" };
+  PREF_KEYS.forEach(k => { f[k] = false; });
+  return f;
+}
+
+function formFrom(emp: any) {
+  const f: any = { name: emp.name || "", email: emp.email || "", role: emp.role || "ems" };
+  PREF_KEYS.forEach(k => { f[k] = !!emp[k]; });
+  return f;
+}
+
+function Avatar({ name, role, large }: { name: string; role: string; large?: boolean }) {
   return (
-    <button
-      type="button"
-      onClick={() => onChange(!checked)}
-      style={{
-        width: 36, height: 20, borderRadius: 10, border: "none", cursor: "pointer",
-        background: checked ? "var(--primary)" : "rgba(255,255,255,0.12)",
-        position: "relative", transition: "background 0.2s", flexShrink: 0,
-      }}
-    >
-      <span style={{
-        position: "absolute", top: 2, left: checked ? 18 : 2,
-        width: 16, height: 16, borderRadius: "50%", background: "#fff",
-        transition: "left 0.2s", boxShadow: "0 1px 4px rgba(0,0,0,0.3)",
-      }} />
+    <span className={`adm-avatar${large ? " lg" : ""}`} aria-hidden="true"
+      style={{ background: ROLE_BG[role] || ROLE_BG.ems, color: ROLE_TEXT[role] || ROLE_TEXT.ems }}>
+      {initials(name)}
+    </span>
+  );
+}
+
+function RoleChip({ role }: { role: string }) {
+  return (
+    <span className="adm-chip" style={{ background: ROLE_BG[role] || ROLE_BG.ems, color: ROLE_TEXT[role] || ROLE_TEXT.ems }}>
+      {ROLE_LABELS[role] || role}
+    </span>
+  );
+}
+
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label}
+      className={`adm-toggle${checked ? " on" : ""}`} onClick={() => onChange(!checked)}>
+      <span />
     </button>
   );
 }
 
+type Confirm = { title: string; body: string; action: string; danger?: boolean; run: () => void };
+
 export default function Admin() {
+  const me = getProfile();
   const [employees, setEmployees] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [editTarget, setEditTarget] = useState<any | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ ok: boolean; msg: string } | null>(null);
-  const [createError, setCreateError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<"all" | Role>("all");
+  const [view, setView] = useState<StatusView>("active");
 
-  const [form, setForm] = useState({ employee_id: "", name: "", email: "", pin: "", role: "ems" });
-  const [editForm, setEditForm] = useState<any>({});
+  const [selectedId, setSelectedId] = useState<string | null>(null); // employee id, or "new"
+  const [form, setForm] = useState<any>(blankForm());
+  const [original, setOriginal] = useState<any>(null);
+  const [newPin, setNewPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
+  const [panelError, setPanelError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
 
   async function loadUsers() {
     setLoading(true);
-    try {
-      const res: any = await adminListUsers();
-      if (res?.ok) setEmployees((res.data ?? res).employees || []);
-    } catch {}
+    setLoadError(null);
+    const res: any = await adminListUsers();
+    if (res?.ok) setEmployees((res.data ?? res).employees || []);
+    else setLoadError(res?.error || "Couldn't load accounts");
     setLoading(false);
   }
 
   useEffect(() => { void loadUsers(); }, []);
 
-  async function handleCreate() {
-    setCreateError(null);
-    if (!form.employee_id) { setCreateError("Employee ID required"); return; }
-    if (!form.name) { setCreateError("Name required"); return; }
-    if (!form.email || !form.email.includes("@")) { setCreateError("Valid email required"); return; }
-    if (!/^\d{4}$/.test(form.pin)) { setCreateError("PIN must be exactly 4 digits"); return; }
+  const counts = useMemo(() => ({
+    active: employees.filter(e => e.is_active).length,
+    inactive: employees.filter(e => !e.is_active).length,
+    admins: employees.filter(e => e.is_active && e.role === "admin").length,
+    stale: employees.filter(isStale).length,
+  }), [employees]);
 
-    setBusy(true);
-    try {
-      const res: any = await adminCreateUser(form as any);
-      if (!res?.ok) throw new Error(res?.error || "Failed");
-      setStatusMsg({ ok: true, msg: `✓ Account created for ${form.name}` });
-      setForm({ employee_id: "", name: "", email: "", pin: "", role: "ems" });
-      setShowCreateModal(false);
-      await loadUsers();
-    } catch (err: any) {
-      setCreateError(err?.message || "Failed to create account");
-    } finally { setBusy(false); }
-  }
-
-  async function handleUpdate(id: string, changes: any) {
-    setBusy(true);
-    setStatusMsg(null);
-    try {
-      const res: any = await adminUpdateUser({ id, ...changes });
-      if (!res?.ok) throw new Error(res?.error || "Failed");
-      setStatusMsg({ ok: true, msg: "✓ Updated successfully" });
-      setEditTarget(null);
-      await loadUsers();
-    } catch (err: any) {
-      setStatusMsg({ ok: false, msg: err?.message || "Failed" });
-    } finally { setBusy(false); }
-  }
-
-  function openEdit(emp: any) {
-    setEditTarget(emp);
-    setEditForm({
-      name: emp.name,
-      email: emp.email,
-      role: emp.role,
-      pin: "",
-      // Email prefs — default to false if not set
-      email_overdue_alert: !!emp.email_overdue_alert,
-      email_assigned_recap: !!emp.email_assigned_recap,
-      email_assignment_notify: !!emp.email_assignment_notify,
-      email_weekly_summary: !!emp.email_weekly_summary,
-      email_sound_recap: !!emp.email_sound_recap,
-      email_lighting_recap: !!emp.email_lighting_recap,
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return employees.filter(e => {
+      if (view === "active" && !e.is_active) return false;
+      if (view === "inactive" && e.is_active) return false;
+      if (view === "stale" && !isStale(e)) return false;
+      if (roleFilter !== "all" && e.role !== roleFilter) return false;
+      if (!q) return true;
+      return [e.name, e.email, e.employee_id].some(v => String(v || "").toLowerCase().includes(q));
     });
-    setStatusMsg(null);
+  }, [employees, query, roleFilter, view]);
+
+  const selected = selectedId && selectedId !== "new" ? employees.find(e => e.id === selectedId) || null : null;
+  const isNew = selectedId === "new";
+  const isSelf = !!selected && !!me && selected.id === me.id;
+  const dirty = isNew
+    ? !!(form.name || form.employee_id || form.email || form.pin)
+    : !!original && Object.keys(original).some(k => original[k] !== form[k]);
+
+  function guardUnsaved(next: () => void) {
+    if (dirty) {
+      setConfirm({ title: "Discard changes?", body: "You have changes on this account that haven't been saved.", action: "Discard", danger: true, run: next });
+    } else next();
   }
+
+  function openEmployee(emp: any) {
+    if (emp.id === selectedId) return;
+    guardUnsaved(() => {
+      const f = formFrom(emp);
+      setSelectedId(emp.id);
+      setForm(f);
+      setOriginal(f);
+      setNewPin("");
+      setShowPin(false);
+      setPanelError(null);
+    });
+  }
+
+  function openNew() {
+    guardUnsaved(() => {
+      setSelectedId("new");
+      setForm(blankForm());
+      setOriginal(null);
+      setPanelError(null);
+    });
+  }
+
+  function closePanel() {
+    guardUnsaved(() => { setSelectedId(null); setOriginal(null); setPanelError(null); });
+  }
+
+  function flash(ok: boolean, text: string) {
+    setMsg({ ok, text });
+    if (ok) setTimeout(() => setMsg(m => (m && m.text === text ? null : m)), 4000);
+  }
+
+  async function handleCreate() {
+    setPanelError(null);
+    if (!form.name.trim()) return setPanelError("Enter a full name.");
+    if (!form.employee_id.trim()) return setPanelError("Enter an employee ID.");
+    if (!form.email.includes("@")) return setPanelError("Enter a valid email.");
+    if (!/^\d{4}$/.test(form.pin)) return setPanelError("The PIN must be exactly 4 digits.");
+    setBusy(true);
+    try {
+      const res: any = await adminCreateUser({ employee_id: form.employee_id.trim(), name: form.name.trim(), email: form.email.trim(), pin: form.pin, role: form.role });
+      if (!res?.ok) throw new Error(res?.error || "Couldn't create the account");
+      const created = (res.data ?? res).employee;
+      const prefs: any = {};
+      PREF_KEYS.forEach(k => { if (form[k]) prefs[k] = true; });
+      if (created?.id && Object.keys(prefs).length) await adminUpdateUser({ id: created.id, ...prefs } as any);
+      await loadUsers();
+      flash(true, `Account created for ${form.name.trim()}.`);
+      setSelectedId(null);
+    } catch (e: any) {
+      setPanelError(e?.message || "Couldn't create the account");
+    } finally { setBusy(false); }
+  }
+
+  async function handleSave() {
+    if (!selected) return;
+    setPanelError(null);
+    if (!form.name.trim()) return setPanelError("Name can't be empty.");
+    if (!form.email.includes("@")) return setPanelError("Enter a valid email.");
+    const changes: any = { id: selected.id, name: form.name.trim(), email: form.email.trim(), role: form.role };
+    PREF_KEYS.forEach(k => { changes[k] = !!form[k]; });
+    setBusy(true);
+    try {
+      const res: any = await adminUpdateUser(changes);
+      if (!res?.ok) throw new Error(res?.error || "Couldn't save");
+      await loadUsers();
+      const f = { ...form, name: form.name.trim(), email: form.email.trim().toLowerCase() };
+      setForm(f);
+      setOriginal(f);
+      flash(true, `Saved changes for ${f.name}.`);
+    } catch (e: any) {
+      setPanelError(e?.message || "Couldn't save");
+    } finally { setBusy(false); }
+  }
+
+  function askSetPin() {
+    if (!selected) return;
+    if (!/^\d{4}$/.test(newPin)) { setPanelError("The new PIN must be exactly 4 digits."); return; }
+    const target = selected;
+    const pin = newPin;
+    setConfirm({
+      title: `Set a new PIN for ${target.name}?`,
+      body: "Their old PIN stops working right away. Devices they're already signed in on stay signed in.",
+      action: "Set PIN",
+      run: async () => {
+        setBusy(true); setPanelError(null);
+        const res: any = await adminUpdateUser({ id: target.id, pin });
+        setBusy(false);
+        if (!res?.ok) return setPanelError(res?.error || "Couldn't set the PIN");
+        setNewPin(""); setShowPin(false);
+        flash(true, `New PIN set for ${target.name}.`);
+      },
+    });
+  }
+
+  function askSignOut() {
+    if (!selected) return;
+    const target = selected;
+    setConfirm({
+      title: `Sign ${target.name} out everywhere?`,
+      body: "They'll need their employee ID and PIN to sign back in on every device.",
+      action: "Sign out",
+      run: async () => {
+        setBusy(true); setPanelError(null);
+        const res: any = await adminSignOutUser(target.id);
+        setBusy(false);
+        if (!res?.ok) return setPanelError(res?.error || "Couldn't sign them out");
+        flash(true, `${target.name} was signed out of all devices.`);
+      },
+    });
+  }
+
+  function askToggleActive() {
+    if (!selected) return;
+    const target = selected;
+    const deactivate = !!target.is_active;
+    setConfirm({
+      title: deactivate ? `Deactivate ${target.name}?` : `Reactivate ${target.name}?`,
+      body: deactivate
+        ? "They'll be signed out and won't be able to sign in. Their work orders and history stay as they are, and you can reactivate them later."
+        : "They'll be able to sign in again with their employee ID and PIN.",
+      action: deactivate ? "Deactivate" : "Reactivate",
+      danger: deactivate,
+      run: async () => {
+        setBusy(true); setPanelError(null);
+        const res: any = await adminUpdateUser({ id: target.id, is_active: !deactivate });
+        setBusy(false);
+        if (!res?.ok) return setPanelError(res?.error || "Couldn't update the account");
+        await loadUsers();
+        flash(true, deactivate ? `${target.name} was deactivated.` : `${target.name} was reactivated.`);
+      },
+    });
+  }
+
+  const viewLabel = view === "active" ? "active" : view === "inactive" ? "deactivated" : view === "stale" ? "not seen in 30 days" : "total";
 
   return (
-    <div className="page fade-up" style={{ paddingBottom: 40 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+    <div className="page adm-page fade-up">
+      <div className="adm-crumbs">
+        <Link to="/">Home</Link>
+        <span aria-hidden="true">/</span>
+        <strong>Administration</strong>
+      </div>
+
+      <div className="adm-head">
         <div>
-          <div className="page-title">Admin</div>
-          <div className="page-subtitle">User Management</div>
+          <h1>Accounts</h1>
+          <p>Manage who can sign in, their role, and which reports they get.</p>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <Link to="/admin/elijah"
-            style={{ padding: "7px 14px", borderRadius: 8, border: "1px solid rgba(92,107,255,0.35)", background: "rgba(92,107,255,0.1)", color: "#B0B8FF", fontSize: 13, fontWeight: 600, textDecoration: "none", display: "flex", alignItems: "center", gap: 6 }}>
-            🤖 Elijah Logs
-          </Link>
-          <button
-            className="btn primary"
-            style={{ fontSize: 13 }}
-            onClick={() => { setShowCreateModal(true); setCreateError(null); setForm({ employee_id: "", name: "", email: "", pin: "", role: "ems" }); }}
-          >
-            + Create Account
-          </button>
+        <div className="adm-actions">
+          <Link to="/admin/qr" className="adm-btn">Enrollment QR</Link>
+          <button type="button" className="adm-btn primary" onClick={openNew}>New account</button>
         </div>
       </div>
 
-      {statusMsg && (
-        <div style={{ marginBottom: 12, padding: "10px 13px", borderRadius: 10, fontSize: 13,
-          background: statusMsg.ok ? "var(--success-bg)" : "var(--danger-bg)",
-          color: statusMsg.ok ? "#7EEFC4" : "#FFB0B0",
-          border: `1px solid ${statusMsg.ok ? "rgba(46,232,160,0.22)" : "rgba(255,84,84,0.25)"}` }}>
-          {statusMsg.msg}
-        </div>
-      )}
+      <AdminTabs />
 
-      {/* USERS LIST */}
-      {loading ? (
-        <div className="card" style={{ padding: "24px", textAlign: "center" }}>
-          <span className="spinner" style={{ display: "block", margin: "0 auto 10px" }} />
-        </div>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {employees.map(emp => {
-            const activeEmailPrefs = EMAIL_PREFS.filter(p => emp[p.key]);
-            return (
-              <div key={emp.id} className="card" style={{ padding: "14px 16px", opacity: emp.is_active ? 1 : 0.55 }}>
-                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" }}>
-                      <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>{emp.name}</span>
-                      <span style={{ fontSize: 11, padding: "1px 8px", borderRadius: 99, fontWeight: 600,
-                        background: ROLE_COLORS[emp.role] || ROLE_COLORS.ems,
-                        color: ROLE_TEXT[emp.role] || ROLE_TEXT.ems }}>
-                        {ROLE_LABELS[emp.role] || emp.role}
-                      </span>
-                      {!emp.is_active && (
-                        <span style={{ fontSize: 11, padding: "1px 8px", borderRadius: 99, fontWeight: 600,
-                          background: "rgba(255,84,84,0.12)", color: "#FFB0B0" }}>Inactive</span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 2 }}>
-                      ID #{emp.employee_id} · {emp.email}
-                    </div>
-                    <div style={{ fontSize: 11, color: "var(--muted2)", marginBottom: activeEmailPrefs.length ? 6 : 0 }}>
-                      Last login: {fmtDate(emp.last_login_at)}
-                    </div>
-                    {/* Active email prefs summary */}
-                    {activeEmailPrefs.length > 0 && (
-                      <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                        {activeEmailPrefs.map(p => (
-                          <span key={p.key} style={{
-                            fontSize: 10, padding: "1px 7px", borderRadius: 99, fontWeight: 600,
-                            background: "rgba(0,163,224,0.1)", color: "#70CFFF",
-                            border: "1px solid rgba(0,163,224,0.2)",
-                          }}>✉ {p.label}</span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <button onClick={() => openEdit(emp)}
-                    style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid var(--border)",
-                      background: "rgba(255,255,255,0.05)", color: "var(--muted)", fontSize: 12, fontWeight: 600, cursor: "pointer", flexShrink: 0 }}>
-                    Edit
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {msg && <div className={`adm-msg ${msg.ok ? "ok" : "err"}`} role="status">{msg.text}</div>}
 
-      {/* CREATE MODAL */}
-      {showCreateModal && (
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowCreateModal(false); }}>
-          <div className="card modal-card" style={{ maxWidth: 420, width: "100%" }}>
-            <div className="modal-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <h3 className="modal-title">Create Account</h3>
-              <button onClick={() => setShowCreateModal(false)}
-                style={{ background: "none", border: "none", cursor: "pointer", color: "var(--muted)", fontSize: 20, lineHeight: 1 }}>×</button>
+      <div className="adm-stats">
+        <button type="button" className="adm-stat" onClick={() => { setView("active"); setRoleFilter("all"); }}>
+          <div className="label">Active accounts</div><div className="value">{loading ? "–" : counts.active}</div>
+        </button>
+        <button type="button" className="adm-stat" onClick={() => { setView("inactive"); setRoleFilter("all"); }}>
+          <div className="label">Deactivated</div><div className="value">{loading ? "–" : counts.inactive}</div>
+        </button>
+        <button type="button" className="adm-stat" onClick={() => { setView("active"); setRoleFilter("admin"); }}>
+          <div className="label">Admins</div><div className="value">{loading ? "–" : counts.admins}</div>
+        </button>
+        <button type="button" className={`adm-stat${counts.stale ? " warn" : ""}`} onClick={() => { setView("stale"); setRoleFilter("all"); }}>
+          <div className="label">Not seen in 30 days</div><div className="value">{loading ? "–" : counts.stale}</div>
+        </button>
+      </div>
+
+      <div className="adm-layout">
+        <section className="adm-list" aria-label="Accounts">
+          <div className="adm-toolbar">
+            <label className="adm-search">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" style={{ color: "var(--muted)" }}>
+                <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
+              </svg>
+              <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search name, employee ID or email" aria-label="Search accounts" />
+            </label>
+            <div className="adm-seg" role="group" aria-label="Filter by role">
+              {(["all", ...ROLES] as const).map(r => (
+                <button key={r} type="button" className={roleFilter === r ? "on" : ""} aria-pressed={roleFilter === r} onClick={() => setRoleFilter(r)}>
+                  {r === "all" ? "All roles" : ROLE_LABELS[r]}
+                </button>
+              ))}
             </div>
-            <div className="modal-body">
-              <label><div className="field-label">Full Name</div>
-                <input className="input" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Alex Johnson" /></label>
-              <label style={{ marginTop: 8 }}><div className="field-label">Employee ID</div>
-                <input className="input" value={form.employee_id} onChange={e => setForm(f => ({ ...f, employee_id: e.target.value }))} placeholder="12345" inputMode="numeric" /></label>
-              <label style={{ marginTop: 8 }}><div className="field-label">Email</div>
-                <input className="input" type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="name@seaworld.com" /></label>
-              <label style={{ marginTop: 8 }}><div className="field-label">PIN (4 digits)</div>
-                <input className="input" type="password" inputMode="numeric" maxLength={4} value={form.pin} onChange={e => setForm(f => ({ ...f, pin: e.target.value }))} placeholder="••••" /></label>
-              <div style={{ marginTop: 8 }}>
-                <div className="field-label">Role</div>
-                <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
-                  {ROLES.map(r => (
-                    <button key={r} type="button"
-                      onClick={() => setForm(f => ({ ...f, role: r }))}
-                      style={{ flex: 1, padding: "8px 4px", borderRadius: 8, border: "1px solid",
-                        borderColor: form.role === r ? ROLE_TEXT[r] + "66" : "var(--border)",
-                        background: form.role === r ? ROLE_COLORS[r] : "rgba(255,255,255,0.04)",
-                        color: form.role === r ? ROLE_TEXT[r] : "var(--muted)", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-                      {ROLE_LABELS[r]}
-                    </button>
-                  ))}
+            <div className="adm-seg" role="group" aria-label="Filter by status">
+              {([["active", "Active"], ["stale", "Not seen 30d"], ["inactive", "Deactivated"], ["all", "All"]] as [StatusView, string][]).map(([v, l]) => (
+                <button key={v} type="button" className={view === v ? "on" : ""} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>
+              ))}
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="adm-empty"><span className="spinner" style={{ display: "inline-block" }} /></div>
+          ) : loadError ? (
+            <div className="adm-empty">
+              {loadError}
+              <div style={{ marginTop: 10 }}><button type="button" className="adm-btn sm" onClick={() => void loadUsers()}>Try again</button></div>
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="adm-empty">No accounts match{query ? ` "${query}"` : " these filters"}.</div>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table className="adm-table">
+                <thead>
+                  <tr>
+                    <th scope="col" style={{ width: "38%" }}>Name</th>
+                    <th scope="col" className="adm-col-hide" style={{ width: "13%" }}>Employee ID</th>
+                    <th scope="col" style={{ width: "15%" }}>Role</th>
+                    <th scope="col" className="adm-col-hide" style={{ width: "14%" }}>Status</th>
+                    <th scope="col" className="adm-col-hide" style={{ width: "20%" }}>Last active</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map(emp => {
+                    const stale = isStale(emp);
+                    return (
+                      <tr key={emp.id} className={`${emp.id === selectedId ? "sel" : ""} ${emp.is_active ? "" : "inactive"}`}
+                        onClick={() => openEmployee(emp)}>
+                        <td>
+                          <div className="adm-person">
+                            <Avatar name={emp.name} role={emp.role} />
+                            <div style={{ minWidth: 0 }}>
+                              <button type="button" onClick={e => { e.stopPropagation(); openEmployee(emp); }}
+                                style={{ all: "unset", cursor: "pointer", display: "block", maxWidth: "100%" }}>
+                                <div className="nm">{emp.name}{me && emp.id === me.id ? " (you)" : ""}</div>
+                              </button>
+                              <div className="em">{emp.email}</div>
+                              <div className={`meta${stale ? " adm-stale" : ""}`}>
+                                ID {emp.employee_id} · {emp.is_active ? fmtWhen(emp.last_login_at) : "Deactivated"}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="adm-col-hide adm-mono">{emp.employee_id}</td>
+                        <td><RoleChip role={emp.role} /></td>
+                        <td className="adm-col-hide">
+                          <span className="adm-status">
+                            <i style={{ background: emp.is_active ? "var(--success)" : "var(--muted2)" }} />
+                            {emp.is_active ? "Active" : "Deactivated"}
+                          </span>
+                        </td>
+                        <td className={`adm-col-hide${stale ? " adm-stale" : ""}`} style={stale ? undefined : { color: "var(--muted)" }}>
+                          {fmtWhen(emp.last_login_at)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {!loading && !loadError && (
+            <div className="adm-foot">
+              <span>{visible.length} {viewLabel} account{visible.length === 1 ? "" : "s"}{roleFilter !== "all" ? ` · ${ROLE_LABELS[roleFilter]}` : ""}</span>
+              <span>Sorted by name</span>
+            </div>
+          )}
+        </section>
+
+        {(selected || isNew) && (
+          <aside className="adm-panel" aria-label={isNew ? "New account" : `Account for ${selected?.name}`}>
+            <div className="adm-panel-head">
+              {isNew ? (
+                <div style={{ flex: 1 }}>
+                  <div className="nm">New account</div>
+                  <div className="sub">They sign in with their employee ID and PIN.</div>
+                </div>
+              ) : selected && (
+                <>
+                  <Avatar name={selected.name} role={selected.role} large />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="nm">{selected.name}{isSelf ? " (you)" : ""}</div>
+                    <div className="sub">{ROLE_LABELS[selected.role] || selected.role} · {selected.is_active ? "Active" : "Deactivated"} · ID {selected.employee_id}</div>
+                  </div>
+                </>
+              )}
+              <button type="button" className="adm-x" aria-label="Close" onClick={closePanel}>×</button>
+            </div>
+
+            <div className="adm-panel-body">
+              <div className="adm-sec">
+                <h2>Profile</h2>
+                <label className="adm-field">Full name
+                  <input value={form.name} onChange={e => setForm((f: any) => ({ ...f, name: e.target.value }))} placeholder="Alex Johnson" autoComplete="off" />
+                </label>
+                {isNew ? (
+                  <label className="adm-field">Employee ID
+                    <input value={form.employee_id} onChange={e => setForm((f: any) => ({ ...f, employee_id: e.target.value }))} placeholder="12345" inputMode="numeric" autoComplete="off" />
+                  </label>
+                ) : (
+                  <label className="adm-field">Employee ID
+                    <input value={selected?.employee_id || ""} readOnly />
+                  </label>
+                )}
+                <label className="adm-field">Email
+                  <input type="email" value={form.email} onChange={e => setForm((f: any) => ({ ...f, email: e.target.value }))} placeholder="name@seaworld.com" autoComplete="off" />
+                </label>
+                {isNew && (
+                  <label className="adm-field">PIN
+                    <input type="password" inputMode="numeric" maxLength={4} value={form.pin} onChange={e => setForm((f: any) => ({ ...f, pin: e.target.value.replace(/\D/g, "") }))} placeholder="4 digits" autoComplete="new-password" />
+                    <span className="hint">Give it to them in person. They can sign in right away.</span>
+                  </label>
+                )}
+                <div className="adm-field">Role
+                  <div className="adm-roles" role="group" aria-label="Role">
+                    {ROLES.map(r => {
+                      const on = form.role === r;
+                      const locked = isSelf && r !== "admin";
+                      return (
+                        <button key={r} type="button" aria-pressed={on} disabled={locked}
+                          title={locked ? "You can't remove your own admin role" : undefined}
+                          onClick={() => setForm((f: any) => ({ ...f, role: r }))}
+                          style={on ? { borderColor: ROLE_BORDER[r], background: ROLE_BG[r], color: ROLE_TEXT[r], fontWeight: 600 } : undefined}>
+                          {ROLE_LABELS[r]}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              {createError && (
-                <div style={{ marginTop: 12, padding: "8px 12px", borderRadius: 8, fontSize: 13,
-                  background: "var(--danger-bg)", color: "#FFB0B0", border: "1px solid rgba(255,84,84,0.25)" }}>
-                  {createError}
+              {selected && (
+                <div className="adm-sec">
+                  <h2>Sign-in</h2>
+                  <div className="adm-row"><span className="k">Last active</span><span className="v">{fmtWhen(selected.last_login_at)}</span></div>
+                  <div className="adm-row"><span className="k">Account created</span><span className="v">{selected.created_at ? new Date(selected.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "Unknown"}</span></div>
+                  {showPin ? (
+                    <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+                      <label className="adm-field" style={{ flex: "1 1 120px" }}>New PIN
+                        <input type="password" inputMode="numeric" maxLength={4} value={newPin} autoFocus autoComplete="new-password"
+                          onChange={e => setNewPin(e.target.value.replace(/\D/g, ""))} placeholder="4 digits" />
+                      </label>
+                      <button type="button" className="adm-btn" style={{ height: 42 }} disabled={busy} onClick={() => { setShowPin(false); setNewPin(""); }}>Cancel</button>
+                      <button type="button" className="adm-btn primary" style={{ height: 42 }} disabled={busy || newPin.length !== 4} onClick={askSetPin}>Set PIN</button>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button type="button" className="adm-btn sm" onClick={() => { setShowPin(true); setPanelError(null); }}>Set new PIN</button>
+                      {!isSelf && <button type="button" className="adm-btn sm" disabled={busy} onClick={askSignOut}>Sign out of all devices</button>}
+                    </div>
+                  )}
                 </div>
               )}
 
-              <div className="btn-row" style={{ marginTop: 16 }}>
-                <button className="btn small" onClick={() => setShowCreateModal(false)} disabled={busy}>Cancel</button>
-                <button className="btn primary small" onClick={handleCreate} disabled={busy}>
-                  {busy ? <><span className="spinner" /> Creating…</> : "Create Account"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* EDIT MODAL */}
-      {editTarget && (
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setEditTarget(null); }}>
-          <div className="card modal-card" style={{ maxWidth: 420, width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
-            <div className="modal-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, background: "var(--bg1)", zIndex: 1, paddingBottom: 12 }}>
-              <h3 className="modal-title">Edit — {editTarget.name}</h3>
-              <button onClick={() => setEditTarget(null)}
-                style={{ background: "none", border: "none", cursor: "pointer", color: "var(--muted)", fontSize: 20, lineHeight: 1 }}>×</button>
-            </div>
-            <div className="modal-body">
-              <label><div className="field-label">Name</div>
-                <input className="input" value={editForm.name} onChange={e => setEditForm((f: any) => ({ ...f, name: e.target.value }))} /></label>
-              <label style={{ marginTop: 8 }}><div className="field-label">Email</div>
-                <input className="input" type="email" value={editForm.email} onChange={e => setEditForm((f: any) => ({ ...f, email: e.target.value }))} /></label>
-              <label style={{ marginTop: 8 }}><div className="field-label">New PIN (leave blank to keep)</div>
-                <input className="input" type="password" inputMode="numeric" maxLength={4} value={editForm.pin} onChange={e => setEditForm((f: any) => ({ ...f, pin: e.target.value }))} placeholder="••••" /></label>
-              <div style={{ marginTop: 8 }}>
-                <div className="field-label">Role</div>
-                <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
-                  {ROLES.map(r => (
-                    <button key={r} type="button"
-                      onClick={() => setEditForm((f: any) => ({ ...f, role: r }))}
-                      style={{ flex: 1, padding: "7px 4px", borderRadius: 8, border: "1px solid",
-                        borderColor: editForm.role === r ? ROLE_TEXT[r] + "66" : "var(--border)",
-                        background: editForm.role === r ? ROLE_COLORS[r] : "rgba(255,255,255,0.04)",
-                        color: editForm.role === r ? ROLE_TEXT[r] : "var(--muted)", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
-                      {ROLE_LABELS[r]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Email Report Preferences */}
-              <div style={{ marginTop: 16 }}>
-                <div className="field-label" style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                  ✉ Email Reports
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {EMAIL_PREFS.map(pref => (
-                    <div key={pref.key} style={{
-                      display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10,
-                      padding: "9px 12px", borderRadius: 8,
-                      background: editForm[pref.key] ? "rgba(0,163,224,0.07)" : "rgba(255,255,255,0.03)",
-                      border: `1px solid ${editForm[pref.key] ? "rgba(0,163,224,0.2)" : "var(--border)"}`,
-                      transition: "all 0.15s",
-                    }}>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: editForm[pref.key] ? "#70CFFF" : "var(--text)" }}>
-                          {pref.label}
+              <div className="adm-sec">
+                <h2>Email reports</h2>
+                {PREF_GROUPS.map(g => (
+                  <React.Fragment key={g.group}>
+                    <div className="adm-pref-group">{g.group}</div>
+                    {g.prefs.map(p => (
+                      <div key={p.key} className="adm-pref" onClick={() => setForm((f: any) => ({ ...f, [p.key]: !f[p.key] }))}>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="t">{p.label}</div>
+                          <div className="d">{p.desc}</div>
                         </div>
-                        <div style={{ fontSize: 11, color: "var(--muted2)", marginTop: 1 }}>{pref.desc}</div>
+                        <span onClick={e => e.stopPropagation()}>
+                          <Toggle label={p.label} checked={!!form[p.key]} onChange={v => setForm((f: any) => ({ ...f, [p.key]: v }))} />
+                        </span>
                       </div>
-                      <Toggle
-                        checked={!!editForm[pref.key]}
-                        onChange={v => setEditForm((f: any) => ({ ...f, [pref.key]: v }))}
-                      />
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </React.Fragment>
+                ))}
               </div>
 
-              <div style={{ marginTop: 16, display: "flex", gap: 8, justifyContent: "space-between" }}>
-                <button
-                  onClick={() => handleUpdate(editTarget.id, { is_active: !editTarget.is_active })}
-                  disabled={busy}
-                  style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid",
-                    borderColor: editTarget.is_active ? "rgba(255,84,84,0.3)" : "rgba(46,232,160,0.3)",
-                    background: editTarget.is_active ? "rgba(255,84,84,0.1)" : "rgba(46,232,160,0.1)",
-                    color: editTarget.is_active ? "#FFB0B0" : "#7EEFC4", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-                  {editTarget.is_active ? "Deactivate" : "Reactivate"}
+              {selected && <AccountSkills employee={selected} />}
+
+              {panelError && <div className="adm-msg err" style={{ margin: 0 }} role="alert">{panelError}</div>}
+            </div>
+
+            <div className="adm-panel-foot">
+              {selected && !isSelf && (
+                <button type="button" className={`adm-btn ${selected.is_active ? "danger" : ""}`} disabled={busy} onClick={askToggleActive}>
+                  {selected.is_active ? "Deactivate" : "Reactivate"}
                 </button>
-                <button className="btn primary"
-                  disabled={busy}
-                  onClick={() => {
-                    const changes: any = {
-                      name: editForm.name,
-                      email: editForm.email,
-                      role: editForm.role,
-                      // Always send all email prefs so they can be toggled off
-                      email_overdue_alert: !!editForm.email_overdue_alert,
-                      email_assigned_recap: !!editForm.email_assigned_recap,
-                      email_assignment_notify: !!editForm.email_assignment_notify,
-                      email_weekly_summary: !!editForm.email_weekly_summary,
-                      email_sound_recap: !!editForm.email_sound_recap,
-                      email_lighting_recap: !!editForm.email_lighting_recap,
-                    };
-                    if (editForm.pin) changes.pin = editForm.pin;
-                    handleUpdate(editTarget.id, changes);
-                  }}>
-                  {busy ? <><span className="spinner" /> Saving…</> : "Save Changes"}
-                </button>
+              )}
+              <div className="right">
+                {isNew ? (
+                  <>
+                    <button type="button" className="adm-btn" disabled={busy} onClick={closePanel}>Cancel</button>
+                    <button type="button" className="adm-btn primary" disabled={busy} onClick={handleCreate}>
+                      {busy ? <><span className="spinner" /> Creating…</> : "Create account"}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {dirty && <button type="button" className="adm-btn" disabled={busy} onClick={() => { setForm(original); setPanelError(null); }}>Discard</button>}
+                    <button type="button" className="adm-btn primary" disabled={busy || !dirty} onClick={handleSave}>
+                      {busy ? <><span className="spinner" /> Saving…</> : "Save changes"}
+                    </button>
+                  </>
+                )}
               </div>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {confirm && (
+        <div className="adm-confirm" onClick={e => { if (e.target === e.currentTarget) setConfirm(null); }}>
+          <div className="adm-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="adm-confirm-title">
+            <h3 id="adm-confirm-title">{confirm.title}</h3>
+            <p>{confirm.body}</p>
+            <div className="btns">
+              <button type="button" className="adm-btn" onClick={() => setConfirm(null)}>Cancel</button>
+              <button type="button" className={`adm-btn ${confirm.danger ? "solid-danger" : "primary"}`}
+                onClick={() => { const run = confirm.run; setConfirm(null); run(); }}>
+                {confirm.action}
+              </button>
             </div>
           </div>
         </div>
