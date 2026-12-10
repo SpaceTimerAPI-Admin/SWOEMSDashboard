@@ -81,7 +81,7 @@ export default function AdminSkills() {
             <button type="button" className={view === "people" ? "on" : ""} onClick={() => setView("people")}>People ({people.length})</button>
           </div>
           <span style={{ fontSize: 12, color: "var(--muted)" }}>
-            Each shift deals work at or below a person's level, plus one stretch item one level above. Blank counts as {levelLabel(def)}.
+            Each shift deals work at or below a person's level, plus at most one stretch item one level above when nothing at their level is left. Blank counts as {levelLabel(def)}.
           </span>
         </div>
 

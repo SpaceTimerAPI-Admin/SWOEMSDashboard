@@ -177,8 +177,9 @@ export function gap(skills: Map<Area, number>, need: Need): number {
 
 /**
  * Order the free pool for one person: qualified work first, closest level first (so experts get the
- * harder jobs and easier ones stay for others), random within a tie; then up to `stretchLeft` items one
- * level above them. Anything two or more levels above is never dealt.
+ * harder jobs and easier ones stay for others), random within a tie; then, only after every qualified
+ * item, up to `stretchLeft` items one level above them, so a stretch item is dealt only when nothing at
+ * their level is left. Anything two or more levels above is never dealt.
  */
 export function rankForPerson<T extends { kind: WorkKind; id: string }>(
   pool: T[], skills: Map<Area, number>, needs: Map<string, Need>, stretchLeft: number, target: number, shuffle: (a: T[]) => T[],
@@ -186,8 +187,5 @@ export function rankForPerson<T extends { kind: WorkKind; id: string }>(
   const withGap = shuffle(pool).map(p => ({ p, g: gap(skills, needs.get(`${p.kind}:${p.id}`) || { area: "General", level: DEFAULT_LEVEL }) }));
   const qualified = withGap.filter(x => x.g <= 0).sort((a, b) => b.g - a.g).map(x => x.p); // stable sort keeps the shuffle within ties
   const stretch = withGap.filter(x => x.g === 1).slice(0, Math.max(0, stretchLeft)).map(x => x.p);
-  if (!stretch.length || target <= 0) return qualified;
-  // The stretch item takes the last slot being dealt, so it is actually handed out; the rest are qualified.
-  const at = Math.min(Math.max(0, target - stretch.length), qualified.length);
-  return [...qualified.slice(0, at), ...stretch, ...qualified.slice(at)];
+  return [...qualified, ...stretch];
 }
