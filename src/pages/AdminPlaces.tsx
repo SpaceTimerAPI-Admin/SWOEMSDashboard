@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import MiniParkMap from "../components/MiniParkMap";
+import AdminTabs from "../components/admin/AdminTabs";
+import "./admin.css";
 import { listParkPlaces, saveParkPlace, ParkPlace } from "../lib/mapApi";
 
 /**
@@ -53,12 +55,23 @@ export default function AdminPlaces() {
     .map(p => ({ lat: Number(p.lat), lon: Number(p.lon), label: p.name })), [places, selId]);
 
   return (
-    <div className="page fade-up" style={{ paddingBottom: 60 }}>
-      <Link to="/admin" style={{ fontSize: 13, color: "var(--muted)", textDecoration: "none" }}>← Admin</Link>
-      <div style={{ marginTop: 12, marginBottom: 16 }}>
-        <div className="page-title">Park Map Spots</div>
-        <div className="page-subtitle">Where EMS work orders land on the dashboard map. Nicknames help the AI match typed locations.</div>
+    <div className="page adm-page fade-up" style={{ paddingBottom: 60 }}>
+      <div className="adm-crumbs">
+        <Link to="/">Home</Link>
+        <span aria-hidden="true">/</span>
+        <Link to="/admin">Administration</Link>
+        <span aria-hidden="true">/</span>
+        <strong>Map spots</strong>
       </div>
+
+      <div className="adm-head">
+        <div>
+          <h1>Map spots</h1>
+          <p>Where EMS work orders land on the dashboard map. Nicknames help the AI match typed locations.</p>
+        </div>
+      </div>
+
+      <AdminTabs />
 
       {error && <div className="card" style={{ padding: 14, color: "#FFB0B0", fontSize: 13 }}>{error}</div>}
 

@@ -6,6 +6,7 @@ const TABS: { to: string; label: string }[] = [
   { to: "/admin", label: "Accounts" },
   { to: "/admin/skills", label: "Skills" },
   { to: "/admin/report", label: "Work order report" },
+  { to: "/admin/places", label: "Map spots" },
   { to: "/admin/elijah", label: "Elijah logs" },
   { to: "/admin/qr", label: "Enrollment" },
 ];
