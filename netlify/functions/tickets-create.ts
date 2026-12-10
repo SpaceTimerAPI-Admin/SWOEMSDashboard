@@ -3,6 +3,7 @@ import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
 import { badRequest, json, unauthorized } from "./_shared";
 import { postGroupMe } from "./_groupme";
+import { queuePlacement } from "./_map-place";
 
 export const handler: Handler = async (event) => {
   try {
@@ -48,6 +49,9 @@ export const handler: Handler = async (event) => {
       .single();
 
     if (error) return json({ ok: false, error: error.message }, 500);
+
+    // Park map: work out where this goes in the background (doesn't delay the ticket).
+    await queuePlacement(event, data.id);
 
     try {
       const base = (process.env.SITE_BASE_URL || "").replace(/\/$/, "");

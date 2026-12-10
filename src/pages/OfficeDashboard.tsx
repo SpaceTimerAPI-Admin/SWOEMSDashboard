@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import ParkHours from "../components/ParkHours";
-import ParkMap, { MapTicket } from "../components/ParkMap";
+import ParkMap, { MapTicket, MapWorkOrder } from "../components/ParkMap";
 
 const REFRESH_MS = 60_000;
 const TZ = "America/New_York";
@@ -180,6 +180,8 @@ export default function OfficeDashboard() {
   const beoEvents    = data?.beo_events || [];
   const onShift: any[]   = data?.on_shift || [];
   const xmasOpen: MapTicket[] = data?.xmas_open || [];
+  const emsMap: MapWorkOrder[] = data?.ems_map || [];
+  const emsUnplaced: number = data?.ems_unplaced || 0;
 
   return (
     <div style={{ position: "fixed", inset: 0, background: "#06080f", fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", color: "#e5e7eb", overflow: "hidden", display: "flex", flexDirection: "column" }}>
@@ -341,15 +343,22 @@ export default function OfficeDashboard() {
             </div>
           </div>
 
-          {/* COL 2: Park map — open Christmas tickets */}
+          {/* COL 2: Park map — open Christmas tickets (GPS) and open EMS work orders (AI-placed) */}
           <div style={{ display: "flex", flexDirection: "column", borderRight: "1px solid rgba(255,255,255,0.06)", overflow: "hidden" }}>
             <div style={{ padding: "10px 14px 8px", borderBottom: "1px solid rgba(255,255,255,0.06)", flexShrink: 0, display: "flex", alignItems: "center", gap: 7 }}>
               <span style={{ fontSize: 14 }}>🗺️</span>
               <span style={{ fontSize: 12, fontWeight: 700, color: "#e5e7eb" }}>Park Map</span>
+              <span style={{ fontSize: 10, color: "#a5b4fc", fontWeight: 600, marginLeft: 6 }}>🔧 {emsMap.length} work order{emsMap.length === 1 ? "" : "s"} pinned</span>
               <span style={{ fontSize: 10, color: "#fca5a5", fontWeight: 600, marginLeft: 6 }}>🎄 {xmasOpen.length} open Christmas ticket{xmasOpen.length === 1 ? "" : "s"}</span>
               <span style={{ fontSize: 10, color: "#4b5563", marginLeft: "auto" }}>Tap a pin for details</span>
             </div>
-            <ParkMap tickets={xmasOpen} onSelect={setSelectedXmas} />
+            <ParkMap
+              tickets={xmasOpen}
+              onSelect={setSelectedXmas}
+              workOrders={emsMap}
+              onSelectWorkOrder={w => openTicket(w, false)}
+              workOrdersWithoutSpot={emsUnplaced}
+            />
           </div>
 
           {/* COL 3: Completed Today */}
