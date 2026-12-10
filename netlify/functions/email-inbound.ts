@@ -21,6 +21,7 @@ import crypto from "crypto";
 import { supabaseAdmin } from "./_supabase";
 import { postGroupMe } from "./_groupme";
 import { classifyEmail, knownLocations } from "./_ticket-ai";
+import { queueSkillRating } from "./_skills";
 import { isAutoReply, parseAddress, parseForwarded, stripQuoted, htmlToText } from "./_email-parse";
 import {
   displayName, getRequester, newToken, receivedEmail, sendToRequester, SITE_URL, shortId, ticketIdFromAddress,
@@ -180,6 +181,7 @@ export const handler: Handler = async (event) => {
       .select("id")
       .single();
     if (tErr || !ticket) { console.error("[email-inbound] Ticket insert failed:", tErr?.message); return reply(500, "Insert failed"); }
+    await queueSkillRating({ kind: "ticket", id: ticket.id }); // hidden skill rating (admin-only)
 
     await supabase.from("inbound_emails").insert({ email_id: emailId, ticket_id: ticket.id, kind: "request" });
 

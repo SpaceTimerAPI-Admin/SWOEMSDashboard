@@ -486,3 +486,8 @@ export async function updateTicketDue(ticket_id: string, due_date: string): Prom
     body: { ticket_id, due_date },
   });
 }
+
+// -------------------- Admin: hidden skill traits --------------------
+export async function adminSkills(body: Record<string, unknown>): Promise<ApiResult<any>> {
+  return apiFetch("/api/admin-skills", { method: "POST", body });
+}

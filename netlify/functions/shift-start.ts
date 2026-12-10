@@ -2,7 +2,7 @@
  * POST /api/shift-start
  * Starts the logged-in employee's shift for today's business day and deals their tasks:
  *   - Show Techs: about 1/4 of the open Christmas tickets
- *   - EMS / Admin: 5 random work orders / projects that are In Rotation
+ *   - EMS / Admin: 5 work orders / projects that are In Rotation, matched to their hidden skill levels
  *     (open, with no owner and not given to the Show Tech group)
  * Tasks are drawn only from tickets nobody else on shift already has today, so no two
  * people share one. Safe to call more than once: someone already on shift is topped up
@@ -16,6 +16,7 @@ import { supabaseAdmin } from "./_supabase";
 import { json, unauthorized } from "./_shared";
 import { todayBusinessDay } from "./_eod-day";
 import { EMS_TASKS, loadTasks, shareSize, shuffle } from "./_shift-tasks";
+import { STRETCH_PER_SHIFT, gap, loadEmployeeSkills, loadNeeds, queueSkillRating, rankForPerson } from "./_skills";
 
 /**
  * Deal up to `target` tickets from `pool` into `table`. If someone else starts in the
@@ -47,14 +48,28 @@ async function deal(supabase: any, table: string, day: string, emp: any, pool: s
 /**
  * EMS version of deal(): the pool mixes work orders and projects, each with its own
  * uniqueness rule (business_day + ticket_id / business_day + project_id).
+ * Picks by hidden skill level: qualified work first (closest level match), plus at most
+ * STRETCH_PER_SHIFT item one level above the person. Never two or more levels above.
  */
-async function dealEms(supabase: any, day: string, emp: any, pool: { kind: "ticket" | "project"; id: string }[], target: number) {
+type PoolItem = { kind: "ticket" | "project"; id: string; tag: string | null };
+async function dealEms(supabase: any, day: string, emp: any, pool: PoolItem[], target: number) {
+  const [skills, { needs, unrated }] = await Promise.all([loadEmployeeSkills(supabase, emp.id), loadNeeds(supabase, pool)]);
+  if (unrated > 0) await queueSkillRating({ backfill: true }); // rate anything new before the next person starts
+
   let assigned = 0;
   for (let attempt = 0; attempt < 4 && assigned < target; attempt++) {
-    const takenRes = await supabase.from("ems_task_assignments").select("ticket_id, project_id").eq("business_day", day);
+    const takenRes = await supabase.from("ems_task_assignments").select("ticket_id, project_id, employee_id").eq("business_day", day);
     if (takenRes.error) throw new Error(takenRes.error.message);
-    const taken = new Set((takenRes.data || []).flatMap((x: any) => [x.ticket_id && `ticket:${x.ticket_id}`, x.project_id && `project:${x.project_id}`]).filter(Boolean));
-    const picks = shuffle(pool.filter(p => !taken.has(`${p.kind}:${p.id}`))).slice(0, target - assigned);
+    const takenRows: any[] = takenRes.data || [];
+    const key = (x: any) => x.ticket_id ? `ticket:${x.ticket_id}` : `project:${x.project_id}`;
+    const taken = new Set(takenRows.map(key));
+    // Stretch items this person already has today (counts toward the one-per-shift limit on top-ups).
+    // Items no longer in the pool were closed or claimed; they don't free up a stretch slot.
+    const stretchHave = takenRows.filter(x => x.employee_id === emp.id)
+      .filter(x => { const n = needs.get(key(x)); return n ? gap(skills, n) === 1 : false; }).length;
+    const free = pool.filter(p => !taken.has(`${p.kind}:${p.id}`));
+    const want = target - assigned;
+    const picks = rankForPerson(free, skills, needs, STRETCH_PER_SHIFT - stretchHave, want, shuffle).slice(0, want);
     if (picks.length === 0) break;
 
     const base = { business_day: day, employee_id: emp.id, employee_name: emp.name };
@@ -122,14 +137,14 @@ export const handler: Handler = async (event) => {
     } else if (have < EMS_TASKS) {
       // In Rotation: open work orders and projects with no owner and not given to the Show Tech group.
       const [tRes, pRes] = await Promise.all([
-        supabase.from("tickets").select("id, assigned_to, assigned_to_show_tech").eq("status", "open"),
-        supabase.from("projects").select("id, assigned_to, assigned_to_show_tech, status").neq("status", "closed"),
+        supabase.from("tickets").select("id, tag, assigned_to, assigned_to_show_tech").eq("status", "open"),
+        supabase.from("projects").select("id, tag, assigned_to, assigned_to_show_tech, status").neq("status", "closed"),
       ]);
       if (tRes.error) return json({ ok: false, error: tRes.error.message }, 500);
       const inRotation = (x: any) => !x.assigned_to && !x.assigned_to_show_tech;
       const pool = [
-        ...(tRes.data || []).filter(inRotation).map((t: any) => ({ kind: "ticket" as const, id: String(t.id) })),
-        ...(pRes.error ? [] : (pRes.data || []).filter(inRotation).map((p: any) => ({ kind: "project" as const, id: String(p.id) }))),
+        ...(tRes.data || []).filter(inRotation).map((t: any) => ({ kind: "ticket" as const, id: String(t.id), tag: t.tag ?? null })),
+        ...(pRes.error ? [] : (pRes.data || []).filter(inRotation).map((p: any) => ({ kind: "project" as const, id: String(p.id), tag: p.tag ?? null }))),
       ];
       newlyAssigned = await dealEms(supabase, day, emp, pool, EMS_TASKS - have);
       console.log(`[shift-start] ${emp.name} (EMS) ${day}: +${newlyAssigned} (had ${have}) from ${pool.length} in rotation.`);

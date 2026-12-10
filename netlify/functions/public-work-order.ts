@@ -13,6 +13,7 @@ import type { Handler } from "@netlify/functions";
 import { supabaseAdmin } from "./_supabase";
 import { json, badRequest } from "./_shared";
 import { postGroupMe } from "./_groupme";
+import { queueSkillRating } from "./_skills";
 
 const SITE_URL = (process.env.SITE_BASE_URL || "https://www.swoems.com").replace(/\/$/, "");
 const SLA_MINUTES = 3 * 24 * 60; // 3 days
@@ -141,6 +142,7 @@ export const handler: Handler = async (event) => {
       .single();
 
     if (ticketErr || !ticket) return json({ ok: false, error: ticketErr?.message || "Failed to create ticket" }, 500);
+    await queueSkillRating({ kind: "ticket", id: ticket.id }); // hidden skill rating (admin-only)
 
     const ticketLink = `${SITE_URL}/tickets/${ticket.id}`;
 

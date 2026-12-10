@@ -8,6 +8,7 @@ import Home from "./pages/Home";
 import ShowTechHome from "./pages/ShowTechHome";
 import Admin from "./pages/Admin";
 import AdminQR from "./pages/AdminQR";
+import AdminSkills from "./pages/AdminSkills";
 import AdminElijah from "./pages/AdminElijah";
 import ShowTechRegister from "./pages/ShowTechRegister";
 import Tickets from "./pages/Tickets";
@@ -128,6 +129,7 @@ export default function App() {
 
         <Route path="/admin" element={<RequireAdmin><Admin /></RequireAdmin>} />
         <Route path="/admin/qr" element={<RequireAdmin><AdminQR /></RequireAdmin>} />
+        <Route path="/admin/skills" element={<RequireAdmin><AdminSkills /></RequireAdmin>} />
         <Route path="/admin/elijah" element={<RequireAdmin><AdminElijah /></RequireAdmin>} />
         <Route path="/admin/report" element={<RequireAdmin><TicketReport /></RequireAdmin>} />
         <Route path="/register/:code" element={<ShowTechRegister />} />

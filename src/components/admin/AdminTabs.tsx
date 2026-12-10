@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router-dom";
 /** Section tabs shared by the admin pages. */
 const TABS: { to: string; label: string }[] = [
   { to: "/admin", label: "Accounts" },
+  { to: "/admin/skills", label: "Skills" },
   { to: "/admin/report", label: "Work order report" },
   { to: "/admin/elijah", label: "Elijah logs" },
   { to: "/admin/qr", label: "Enrollment" },

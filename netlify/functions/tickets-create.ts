@@ -3,6 +3,7 @@ import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
 import { badRequest, json, unauthorized } from "./_shared";
 import { postGroupMe } from "./_groupme";
+import { queueSkillRating } from "./_skills";
 
 export const handler: Handler = async (event) => {
   try {
@@ -48,6 +49,9 @@ export const handler: Handler = async (event) => {
       .single();
 
     if (error) return json({ ok: false, error: error.message }, 500);
+
+    // Hidden skill rating for shift dealing (admin-only, runs in the background).
+    await queueSkillRating({ kind: "ticket", id: data.id });
 
     try {
       const base = (process.env.SITE_BASE_URL || "").replace(/\/$/, "");

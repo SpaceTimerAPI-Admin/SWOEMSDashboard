@@ -2,6 +2,7 @@ import type { Handler } from "@netlify/functions";
 import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
 import { badRequest, json, unauthorized } from "./_shared";
+import { queueSkillRating } from "./_skills";
 
 export const handler: Handler = async (event) => {
   try {
@@ -102,6 +103,12 @@ export const handler: Handler = async (event) => {
       comment: `Converted from ticket by ${session.employee.name}`,
       created_at: new Date().toISOString(),
     });
+
+    // Hidden skill rating (admin-only): carry the ticket's rating over to the project, or rate it fresh.
+    const { data: oldNeed } = await supabase.from("work_skill_ratings")
+      .select("area, level, reason, source, model, rated_by, rated_at").eq("ticket_id", ticket_id).maybeSingle();
+    if (oldNeed) await supabase.from("work_skill_ratings").upsert({ ...oldNeed, project_id: project.id }, { onConflict: "project_id" });
+    else await queueSkillRating({ kind: "project", id: project.id });
 
     // 9. Hard delete the ticket (cascades to ticket_comments and ticket_photos via FK)
     await supabase.from("ticket_photos").delete().eq("ticket_id", ticket_id);
