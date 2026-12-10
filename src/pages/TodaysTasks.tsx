@@ -167,7 +167,7 @@ export default function TodaysTasks() {
             <div className="card" style={{ padding: "20px 18px", textAlign: "center", marginBottom: 16 }}>
               <div style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.6, marginBottom: 14 }}>
                 You haven't started your shift yet. Starting it assigns you{" "}
-                {isShowTech ? "about a quarter of the open Christmas tickets" : "5 work orders or projects that are In Rotation"}.
+                {isShowTech ? "about a quarter of the open Christmas tickets" : "2 work orders or projects that are In Rotation"}.
               </div>
               {error && <div style={{ fontSize: 13, color: "#f87171", marginBottom: 10 }}>{error}</div>}
               <button className="btn primary" style={{ width: "100%", padding: "13px 0", fontSize: 15, fontWeight: 700 }}

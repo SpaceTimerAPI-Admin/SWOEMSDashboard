@@ -1,7 +1,7 @@
 /**
  * Shared logic for shifts and "Today's Tasks", for both EMS and Show Techs.
  *  - Show Techs get about 1/4 of the open Christmas tickets at shift start.
- *  - EMS (and Admins) get 5 random work orders / projects that are "In Rotation" at shift start.
+ *  - EMS (and Admins) get 2 skill-matched work orders / projects that are "In Rotation" at shift start.
  *    In Rotation = open and not owned by anyone (no assigned person, not the Show Tech group).
  *    Assigning a person as owner takes an item out of the rotation.
  * Shifts live in showtech_shifts (one row per person per business day, any role).
@@ -10,7 +10,7 @@
 import { todayBusinessDay, businessDayRange } from "./_eod-day";
 
 export const SHARE = 4;        // each show tech gets about 1/4 of the open Christmas tickets
-export const EMS_TASKS = 5;    // each EMS tech gets 5 work orders
+export const EMS_TASKS = 2;    // each EMS tech gets 2 work orders
 
 /** How many Christmas tickets one show tech should get out of `openCount` open tickets. */
 export function shareSize(openCount: number): number {

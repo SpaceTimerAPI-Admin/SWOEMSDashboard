@@ -2,7 +2,7 @@
  * POST /api/shift-start
  * Starts the logged-in employee's shift for today's business day and deals their tasks:
  *   - Show Techs: about 1/4 of the open Christmas tickets
- *   - EMS / Admin: 5 work orders / projects that are In Rotation, matched to their hidden skill levels
+ *   - EMS / Admin: 2 work orders / projects that are In Rotation, matched to their hidden skill levels
  *     (open, with no owner and not given to the Show Tech group)
  * Tasks are drawn only from tickets nobody else on shift already has today, so no two
  * people share one. Safe to call more than once: someone already on shift is topped up
