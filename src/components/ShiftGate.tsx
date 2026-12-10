@@ -34,7 +34,6 @@ export default function ShiftGate() {
   const loc = useLocation();
   const navigate = useNavigate();
   const [show, setShow] = useState(false);
-  const [openCount, setOpenCount] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   // Last confirmed on-shift day and when we checked, so page changes don't hit the server every time.
@@ -61,10 +60,6 @@ export default function ShiftGate() {
       } else {
         confirmed.current = null;
         setShow(true);
-        // Open Christmas ticket count for the briefing (public endpoint).
-        fetch("/api/xmas-list-tickets").then(r => r.json())
-          .then(xr => setOpenCount((xr?.tickets || []).filter((t: any) => t.status === "open").length))
-          .catch(() => {});
       }
     } catch { /* offline — try again next time */ }
     finally { checking.current = false; }
@@ -105,11 +100,12 @@ export default function ShiftGate() {
   }
 
   if (!active || !show) return null;
-  return <ShiftBriefing onStart={startShift} openCount={openCount} starting={starting} error={error} />;
+  return <ShiftBriefing onStart={startShift} starting={starting} error={error} />;
 }
 
-function ShiftBriefing({ onStart, openCount, starting, error }: {
-  onStart: () => void; openCount: number | null; starting: boolean; error: string;
+// Nothing on this screen is tappable except Start shift.
+function ShiftBriefing({ onStart, starting, error }: {
+  onStart: () => void; starting: boolean; error: string;
 }) {
   return (
     <div role="dialog" aria-modal="true" aria-label="Start your shift" style={{
@@ -154,16 +150,6 @@ function ShiftBriefing({ onStart, openCount, starting, error }: {
             an update must be added to each one stating its <strong style={{ color: "#FFB627" }}>current status</strong> and
             <strong style={{ color: "#FFB627" }}> what troubleshooting took place</strong>.
           </Item>
-
-          <div style={{
-            padding: "10px 14px", borderRadius: 10,
-            background: openCount && openCount > 0 ? "rgba(248,113,113,0.12)" : "rgba(52,211,153,0.1)",
-            border: `1px solid ${openCount && openCount > 0 ? "rgba(248,113,113,0.3)" : "rgba(52,211,153,0.25)"}`,
-            fontSize: 13, fontWeight: 700, color: openCount && openCount > 0 ? "#f87171" : "#7EEFC4",
-          }}>
-            {openCount === null ? "Loading open tickets…" : openCount === 0 ? "✓ No open Christmas tickets right now"
-              : `${openCount} open Christmas ticket${openCount === 1 ? "" : "s"} need attention`}
-          </div>
         </div>
 
         <div style={{ padding: "12px 20px 16px", borderTop: "1px solid rgba(255,255,255,0.07)" }}>
