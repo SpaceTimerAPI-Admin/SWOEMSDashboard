@@ -104,6 +104,9 @@ export default function Projects() {
               {isAssignedToMe ? "📌 You" : `📌 ${assignedName}`}
             </span>
           )}
+          {!p?.assigned_to && !p?.assigned_to_show_tech && p?.status !== "closed" && (
+            <span className="chip neutral" style={{ background: "rgba(46,232,160,0.12)", color: "#7EEFC4" }}>🔄 In Rotation</span>
+          )}
         </div>
       </Link>
     );

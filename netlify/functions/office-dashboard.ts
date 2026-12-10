@@ -151,7 +151,7 @@ export const handler: Handler = async () => {
       done: m.done,
       tasks: (m.tasks || []).map((t: any) => ({
         kind: t.kind, id: t.ticket_id, title: t.title,
-        location: t.kind === "work_order" ? t.location : null,
+        location: t.kind === "xmas" ? null : t.location,
         done: t.done, closed: t.closed,
       })),
     }));

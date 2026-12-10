@@ -327,7 +327,7 @@ export default function OfficeDashboard() {
                               <div key={t.kind + t.id} style={{ display: "flex", gap: 6, alignItems: "baseline", fontSize: 11 }}>
                                 <span style={{ color: t.done ? "#34d399" : "#fbbf24", fontWeight: 700 }}>{t.done ? "✓" : "○"}</span>
                                 <span style={{ flex: 1, minWidth: 0, color: t.done ? "#9ca3af" : "#e5e7eb", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                  {t.kind === "xmas" ? `🎄 #${t.id} ${t.title}` : t.title}
+                                  {t.kind === "xmas" ? `🎄 #${t.id} ${t.title}` : t.kind === "project" ? `📁 ${t.title}` : t.title}
                                   {t.location ? <span style={{ color: "#6b7280" }}> · {t.location}</span> : null}
                                 </span>
                                 {t.closed && <span style={{ fontSize: 9, color: "#34d399" }}>Closed</span>}

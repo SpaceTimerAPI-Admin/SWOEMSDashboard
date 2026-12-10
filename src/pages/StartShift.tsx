@@ -5,7 +5,7 @@ import ParkHours from "../components/ParkHours";
 
 /**
  * EMS "Start shift" page. Shown the first time an EMS/Admin opens the dashboard each day.
- * Starting the shift assigns 5 random open work orders to work during the shift.
+ * Starting the shift assigns 5 random work orders / projects that are In Rotation.
  * "Not working today" hides it for the rest of the day on this device.
  */
 const SKIP_KEY = "swoems_shift_skipped";
@@ -67,7 +67,8 @@ export default function StartShift() {
         <div style={{ fontSize: 16, fontWeight: 700, color: "var(--text)", marginBottom: 8 }}>Start your shift</div>
         <div style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.6 }}>
           Starting your shift puts you on today's <strong style={{ color: "var(--text)" }}>On Shift</strong> board
-          and assigns you <strong style={{ color: "var(--text)" }}>5 open work orders</strong> to work during your shift.
+          and assigns you <strong style={{ color: "var(--text)" }}>5 work orders or projects</strong> from the ones
+          that are <strong style={{ color: "var(--text)" }}>In Rotation</strong>, to work during your shift.
         </div>
         <div style={{
           background: "rgba(255,182,39,0.08)", border: "1px solid rgba(255,182,39,0.3)", borderRadius: 10,

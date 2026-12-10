@@ -360,7 +360,7 @@ export default function Home() {
 
       <div className="home-grid">
         <Tile to="/todays-tasks" icon="📋" title="Today's Tasks"
-          desc={myTasks?.onShift ? (myTasks.total ? `${myTasks.done} of ${myTasks.total} work orders done` : "No work orders assigned") : "Start your shift & see your day"}
+          desc={myTasks?.onShift ? (myTasks.total ? `${myTasks.done} of ${myTasks.total} tasks done` : "No tasks assigned") : "Start your shift & see your day"}
           accent="rgba(255,182,39,0.16)" />
         <Tile to="/tickets/new"  icon="🔧" title="New Work Order"  desc="Log a new work order"              accent="rgba(92,107,255,0.18)" />
         <Tile to="/tickets"      icon="📋" title="Work Orders"     desc="View & manage all work orders"      accent="rgba(46,232,160,0.12)" />

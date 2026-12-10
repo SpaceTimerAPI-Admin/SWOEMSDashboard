@@ -508,7 +508,7 @@ export default function TicketDetail() {
                     ? "Show Tech"
                     : ticket.assigned_to
                       ? employees.find((e: any) => e.id === ticket.assigned_to)?.name || "Someone"
-                      : <span className="muted">Unassigned</span>}
+                      : <span style={{ color: "#7EEFC4" }}>🔄 In Rotation</span>}
                   {ticket.assigned_to === profile?.id && (
                     <span style={{ marginLeft: 6, fontSize: 11, background: "rgba(92,107,255,0.15)", color: "#B0B8FF", padding: "1px 7px", borderRadius: 99, fontWeight: 600 }}>You</span>
                   )}
@@ -522,7 +522,7 @@ export default function TicketDetail() {
                   disabled={assigning}
                   onChange={e => handleAssign(e.target.value || null)}
                 >
-                  <option value="">Unassigned</option>
+                  <option value="">🔄 In Rotation</option>
                   {employees.map((emp: any) => (
                     emp.role === "show_tech"
                       ? <option key="show_tech" value="show_tech">── Show Tech ──</option>

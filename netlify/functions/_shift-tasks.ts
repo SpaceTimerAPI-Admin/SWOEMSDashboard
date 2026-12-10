@@ -1,7 +1,9 @@
 /**
  * Shared logic for shifts and "Today's Tasks", for both EMS and Show Techs.
  *  - Show Techs get about 1/4 of the open Christmas tickets at shift start.
- *  - EMS (and Admins) get 5 random open work orders at shift start.
+ *  - EMS (and Admins) get 5 random work orders / projects that are "In Rotation" at shift start.
+ *    In Rotation = open and not owned by anyone (no assigned person, not the Show Tech group).
+ *    Assigning a person as owner takes an item out of the rotation.
  * Shifts live in showtech_shifts (one row per person per business day, any role).
  * Everything is keyed by business day (4 AM ET cutoff), so it resets by itself each night.
  */
@@ -26,9 +28,9 @@ export function shuffle<T>(items: T[]): T[] {
 }
 
 export type Task = {
-  kind: "xmas" | "work_order";
+  kind: "xmas" | "work_order" | "project";
   employee_id: string;
-  ticket_id: string;            // Christmas ids are numbers, work order ids are uuids — both as strings
+  ticket_id: string;            // Christmas ids are numbers, work order / project ids are uuids — all as strings
   link: string;                 // where the ticket opens in SWOEMS
   assigned_at: string;
   title: string;
@@ -64,7 +66,7 @@ export async function loadDay(supabase: any, day: string): Promise<{ shifts: any
     supabase.from("showtech_shifts").select("employee_id, employee_name, started_at")
       .eq("business_day", day).order("started_at", { ascending: true }),
     supabase.from("xmas_task_assignments").select("ticket_id, employee_id, assigned_at").eq("business_day", day),
-    supabase.from("ems_task_assignments").select("ticket_id, employee_id, assigned_at").eq("business_day", day),
+    supabase.from("ems_task_assignments").select("*").eq("business_day", day),
   ]);
   if (shiftsRes.error) throw new Error(shiftsRes.error.message);
   const shifts = shiftsRes.data || [];
@@ -73,9 +75,10 @@ export async function loadDay(supabase: any, day: string): Promise<{ shifts: any
 
   const empIds = [...new Set(shifts.map((s: any) => s.employee_id))];
   const xIds = xAssigns.map((a: any) => a.ticket_id);
-  const eIds = eAssigns.map((a: any) => a.ticket_id);
+  const eIds = eAssigns.filter((a: any) => a.ticket_id).map((a: any) => a.ticket_id);
+  const pIds = eAssigns.filter((a: any) => a.project_id).map((a: any) => a.project_id);
 
-  const [empRes, xtRes, xcRes, etRes, ecRes] = await Promise.all([
+  const [empRes, xtRes, xcRes, etRes, ecRes, ptRes, pcRes] = await Promise.all([
     empIds.length ? supabase.from("employees").select("id, role").in("id", empIds) : { data: [] },
     xIds.length ? supabase.from("xmas_tickets")
       .select("id, location_friendly, description, tech_name, status, created_at, photo_url").in("id", xIds) : { data: [] },
@@ -86,6 +89,11 @@ export async function loadDay(supabase: any, day: string): Promise<{ shifts: any
     eIds.length ? supabase.from("ticket_comments")
       .select("ticket_id, comment, created_at, employees!ticket_comments_employee_id_fkey(name)")
       .in("ticket_id", eIds).order("created_at", { ascending: true }) : { data: [] },
+    pIds.length ? supabase.from("projects")
+      .select("id, title, location, details, status, created_at, closed_at").in("id", pIds) : { data: [] },
+    pIds.length ? supabase.from("project_comments")
+      .select("project_id, comment, created_at, employees!project_comments_employee_id_fkey(name)")
+      .in("project_id", pIds).order("created_at", { ascending: true }) : { data: [] },
   ]);
 
   const roles = new Map<string, string>((empRes.data || []).map((e: any) => [e.id, e.role || "ems"]));
@@ -109,7 +117,7 @@ export async function loadDay(supabase: any, day: string): Promise<{ shifts: any
   }
 
   const eTickets = new Map((etRes.data || []).map((t: any) => [String(t.id), t]));
-  for (const a of eAssigns) {
+  for (const a of eAssigns.filter((x: any) => x.ticket_id)) {
     const t: any = eTickets.get(String(a.ticket_id));
     if (!t) continue;
     const since = new Date(a.assigned_at).getTime();
@@ -120,6 +128,22 @@ export async function loadDay(supabase: any, day: string): Promise<{ shifts: any
       kind: "work_order", employee_id: a.employee_id, ticket_id: String(a.ticket_id), link: `/tickets/${a.ticket_id}`,
       assigned_at: a.assigned_at, title: t.title, location: t.location, description: t.details, reported_by: null,
       created_at: t.created_at, status: t.status, photo_url: null, updated: !!last, closed, done: !!last || closed,
+      last_update: last ? { author: last.employees?.name || "Staff", body: last.comment, created_at: last.created_at } : null,
+    });
+  }
+
+  const pRows = new Map((ptRes.data || []).map((p: any) => [String(p.id), p]));
+  for (const a of eAssigns.filter((x: any) => x.project_id)) {
+    const p: any = pRows.get(String(a.project_id));
+    if (!p) continue;
+    const since = new Date(a.assigned_at).getTime();
+    const ups = (pcRes.data || []).filter((c: any) => String(c.project_id) === String(a.project_id) && new Date(c.created_at).getTime() >= since);
+    const last = ups[ups.length - 1] || null;
+    const closed = p.status === "closed";
+    tasks.push({
+      kind: "project", employee_id: a.employee_id, ticket_id: String(a.project_id), link: `/projects/${a.project_id}`,
+      assigned_at: a.assigned_at, title: p.title, location: p.location, description: p.details, reported_by: null,
+      created_at: p.created_at, status: p.status, photo_url: null, updated: !!last, closed, done: !!last || closed,
       last_update: last ? { author: last.employees?.name || "Staff", body: last.comment, created_at: last.created_at } : null,
     });
   }

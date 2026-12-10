@@ -32,7 +32,7 @@ function shiftDay(day: string, by: number) {
 }
 
 export type Task = {
-  kind: "xmas" | "work_order";
+  kind: "xmas" | "work_order" | "project";
   ticket_id: string; link: string; title: string; location: string | null; description: string | null;
   reported_by: string | null; created_at: string | null; status: string;
   updated: boolean; closed: boolean; done: boolean;
@@ -157,7 +157,7 @@ export default function TodaysTasks() {
                 <strong> each ticket</strong> stating its <strong>current status</strong> and
                 <strong> what troubleshooting took place</strong>.</>
             ) : (
-              <>Work each of these work orders <strong>during today's shift</strong>. Add an update with
+              <>Work each of these <strong>during today's shift</strong>. Add an update with
                 <strong> what you found and did</strong>, or <strong>close it</strong> if it's fixed.</>
             )}
           </div>
@@ -167,7 +167,7 @@ export default function TodaysTasks() {
             <div className="card" style={{ padding: "20px 18px", textAlign: "center", marginBottom: 16 }}>
               <div style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.6, marginBottom: 14 }}>
                 You haven't started your shift yet. Starting it assigns you{" "}
-                {isShowTech ? "about a quarter of the open Christmas tickets" : "5 open work orders"}.
+                {isShowTech ? "about a quarter of the open Christmas tickets" : "5 work orders or projects that are In Rotation"}.
               </div>
               {error && <div style={{ fontSize: 13, color: "#f87171", marginBottom: 10 }}>{error}</div>}
               <button className="btn primary" style={{ width: "100%", padding: "13px 0", fontSize: 15, fontWeight: 700 }}
@@ -192,8 +192,8 @@ export default function TodaysTasks() {
             <div className="card" style={{ padding: 24, textAlign: "center", marginBottom: 16 }}>
               <div style={{ fontSize: 30, marginBottom: 8 }}>{isShowTech ? "🎄" : "🔧"}</div>
               <div style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.6 }}>
-                You're on shift, but there were no unclaimed open {isShowTech ? "Christmas tickets" : "work orders"} to assign.
-                {!isShowTech && " Only open work orders that aren't assigned to someone else or to the Show Tech group can be given out."}
+                You're on shift, but there were no unclaimed open {isShowTech ? "Christmas tickets" : "work orders or projects In Rotation"} to assign.
+                {!isShowTech && " Anything with an owner (a person or the Show Tech group) is out of the rotation."}
               </div>
               {error && <div style={{ fontSize: 13, color: "#f87171", marginTop: 10 }}>{error}</div>}
               <button className="btn" style={{ marginTop: 14, width: "100%", padding: "11px 0", fontSize: 14 }}
@@ -249,7 +249,7 @@ export default function TodaysTasks() {
                       <Link key={t.kind + t.ticket_id} to={t.link} style={{ display: "flex", gap: 8, alignItems: "baseline", padding: "6px 0", textDecoration: "none" }}>
                         <span style={{ color: t.done ? "#7EEFC4" : "#FFB627", fontWeight: 700 }}>{t.done ? "✓" : "○"}</span>
                         <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: "var(--text)", overflowWrap: "anywhere" }}>
-                          {t.title}{t.location && t.kind === "work_order" ? <span style={{ color: "var(--muted)" }}> · {t.location}</span> : null}
+                          {t.kind === "project" ? "📁 " : ""}{t.title}{t.location && t.kind !== "xmas" ? <span style={{ color: "var(--muted)" }}> · {t.location}</span> : null}
                         </span>
                         {t.closed && <span style={{ fontSize: 11, color: "#7EEFC4", whiteSpace: "nowrap" }}>Closed</span>}
                       </Link>
@@ -286,8 +286,9 @@ function TaskCard({ t }: { t: Task }) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)", overflowWrap: "anywhere" }}>
             {t.kind === "xmas" ? `#${t.ticket_id} — ${t.title}` : t.title}
+            {t.kind === "project" && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, padding: "1px 7px", borderRadius: 99, background: "rgba(168,144,255,0.18)", color: "#c4b5fd", verticalAlign: "middle" }}>Project</span>}
           </div>
-          {t.kind === "work_order" && t.location && (
+          {t.kind !== "xmas" && t.location && (
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>📍 {t.location}</div>
           )}
           {t.description && (

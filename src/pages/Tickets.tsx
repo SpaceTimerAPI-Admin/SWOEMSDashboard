@@ -211,6 +211,9 @@ export default function Tickets() {
               {isAssignedToMe ? "📌 You" : `📌 ${assignedName}`}
             </span>
           )}
+          {!t?.assigned_to && !t?.assigned_to_show_tech && t?.status !== "closed" && (
+            <span className="chip neutral" style={{ background: "rgba(46,232,160,0.12)", color: "#7EEFC4" }}>🔄 In Rotation</span>
+          )}
         </div>
       </Link>
     );

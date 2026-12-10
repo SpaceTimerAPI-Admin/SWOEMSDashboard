@@ -2,7 +2,8 @@
  * POST /api/shift-start
  * Starts the logged-in employee's shift for today's business day and deals their tasks:
  *   - Show Techs: about 1/4 of the open Christmas tickets
- *   - EMS / Admin: 5 random open work orders
+ *   - EMS / Admin: 5 random work orders / projects that are In Rotation
+ *     (open, with no owner and not given to the Show Tech group)
  * Tasks are drawn only from tickets nobody else on shift already has today, so no two
  * people share one. Safe to call more than once: someone already on shift is topped up
  * if they have fewer tasks than they should (e.g. nothing was free earlier, or the
@@ -43,6 +44,33 @@ async function deal(supabase: any, table: string, day: string, emp: any, pool: s
   return assigned;
 }
 
+/**
+ * EMS version of deal(): the pool mixes work orders and projects, each with its own
+ * uniqueness rule (business_day + ticket_id / business_day + project_id).
+ */
+async function dealEms(supabase: any, day: string, emp: any, pool: { kind: "ticket" | "project"; id: string }[], target: number) {
+  let assigned = 0;
+  for (let attempt = 0; attempt < 4 && assigned < target; attempt++) {
+    const takenRes = await supabase.from("ems_task_assignments").select("ticket_id, project_id").eq("business_day", day);
+    if (takenRes.error) throw new Error(takenRes.error.message);
+    const taken = new Set((takenRes.data || []).flatMap((x: any) => [x.ticket_id && `ticket:${x.ticket_id}`, x.project_id && `project:${x.project_id}`]).filter(Boolean));
+    const picks = shuffle(pool.filter(p => !taken.has(`${p.kind}:${p.id}`))).slice(0, target - assigned);
+    if (picks.length === 0) break;
+
+    const base = { business_day: day, employee_id: emp.id, employee_name: emp.name };
+    const tickets = picks.filter(p => p.kind === "ticket").map(p => ({ ...base, ticket_id: p.id }));
+    const projects = picks.filter(p => p.kind === "project").map(p => ({ ...base, project_id: p.id }));
+    for (const [rows, conflict] of [[tickets, "business_day,ticket_id"], [projects, "business_day,project_id"]] as const) {
+      if (!rows.length) continue;
+      const { data, error } = await supabase.from("ems_task_assignments")
+        .upsert(rows, { onConflict: conflict, ignoreDuplicates: true }).select("id");
+      if (error) throw new Error(error.message);
+      assigned += (data || []).length;
+    }
+  }
+  return assigned;
+}
+
 export const handler: Handler = async (event) => {
   try {
     if (event.httpMethod !== "POST") return json({ ok: false, error: "Method not allowed" }, 405);
@@ -78,7 +106,7 @@ export const handler: Handler = async (event) => {
     if (mineRes.error) {
       return json({ ok: false, error: isShowTech
         ? mineRes.error.message
-        : "The EMS task table hasn't been set up yet — run the ems_task_assignments SQL in Supabase, then try again." }, 500);
+        : "The EMS task table hasn't been set up yet — run supabase/migrations/20261210_rotation_projects.sql in Supabase, then try again." }, 500);
     }
     const have = (mineRes.data || []).length;
 
@@ -92,15 +120,19 @@ export const handler: Handler = async (event) => {
         console.log(`[shift-start] ${emp.name} (show tech) ${day}: ${newlyAssigned} of ${pool.length} Christmas tickets.`);
       }
     } else if (have < EMS_TASKS) {
-      // Open work orders not held by the Show Tech group and not assigned to someone else.
-      const openRes = await supabase.from("tickets")
-        .select("id, assigned_to, assigned_to_show_tech").eq("status", "open");
-      if (openRes.error) return json({ ok: false, error: openRes.error.message }, 500);
-      const pool = (openRes.data || [])
-        .filter((t: any) => !t.assigned_to_show_tech && (!t.assigned_to || t.assigned_to === emp.id))
-        .map((t: any) => String(t.id));
-      newlyAssigned = await deal(supabase, table, day, emp, pool, EMS_TASKS - have, false);
-      console.log(`[shift-start] ${emp.name} (EMS) ${day}: +${newlyAssigned} (had ${have}) from ${pool.length} eligible work orders.`);
+      // In Rotation: open work orders and projects with no owner and not given to the Show Tech group.
+      const [tRes, pRes] = await Promise.all([
+        supabase.from("tickets").select("id, assigned_to, assigned_to_show_tech").eq("status", "open"),
+        supabase.from("projects").select("id, assigned_to, assigned_to_show_tech, status").neq("status", "closed"),
+      ]);
+      if (tRes.error) return json({ ok: false, error: tRes.error.message }, 500);
+      const inRotation = (x: any) => !x.assigned_to && !x.assigned_to_show_tech;
+      const pool = [
+        ...(tRes.data || []).filter(inRotation).map((t: any) => ({ kind: "ticket" as const, id: String(t.id) })),
+        ...(pRes.error ? [] : (pRes.data || []).filter(inRotation).map((p: any) => ({ kind: "project" as const, id: String(p.id) }))),
+      ];
+      newlyAssigned = await dealEms(supabase, day, emp, pool, EMS_TASKS - have);
+      console.log(`[shift-start] ${emp.name} (EMS) ${day}: +${newlyAssigned} (had ${have}) from ${pool.length} in rotation.`);
     }
 
     const data = await loadTasks(supabase, emp);
