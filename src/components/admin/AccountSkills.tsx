@@ -9,7 +9,7 @@ import { adminSkills } from "../../lib/api";
 export default function AccountSkills({ employee }: { employee: any }) {
   const [areas, setAreas] = useState<string[]>([]);
   const [levels, setLevels] = useState<Record<string, string>>({});
-  const [def, setDef] = useState(2);
+  const [def, setDef] = useState(1);
   const [skills, setSkills] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
@@ -49,7 +49,7 @@ export default function AccountSkills({ employee }: { employee: any }) {
       ) : (
         <>
           <div className="adm-field"><span className="hint">
-            Used to deal shift work orders. Blank counts as {def} · {levels[def] || "Solid"}. Employees never see these.
+            Used to deal shift work orders. Blank counts as {def} · {levels[def] || "Learning"}. Employees never see these.
           </span></div>
           {areas.map(a => (
             <div key={a} className="adm-row">

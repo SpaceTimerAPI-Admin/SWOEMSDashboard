@@ -13,7 +13,7 @@ import type { Handler } from "@netlify/functions";
 import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
 import { badRequest, json, unauthorized } from "./_shared";
-import { AREAS, LEVEL_NAMES, DEFAULT_LEVEL, queueSkillRating } from "./_skills";
+import { AREAS, LEVEL_NAMES, PERSON_DEFAULT_LEVEL, queueSkillRating } from "./_skills";
 
 const isArea = (a: any) => (AREAS as readonly string[]).includes(a);
 const isLevel = (n: any) => Number.isInteger(n) && n >= 1 && n <= 3;
@@ -60,7 +60,7 @@ export const handler: Handler = async (event) => {
       ].map(w => ({ ...w, need: needBy.get(`${w.kind}:${w.id}`) || null }));
       return json({
         ok: true,
-        areas: AREAS, levels: LEVEL_NAMES, default_level: DEFAULT_LEVEL,
+        areas: AREAS, levels: LEVEL_NAMES, default_level: PERSON_DEFAULT_LEVEL,
         people: (eRes.data || []).map((e: any) => ({ ...e, skills: skillsBy.get(e.id) || {} })),
         work,
       });
@@ -73,7 +73,7 @@ export const handler: Handler = async (event) => {
       if (error) return json({ ok: false, error: "The skills tables haven't been set up yet — run supabase/migrations/20261211_skill_traits.sql in Supabase." }, 500);
       const skills: Record<string, number> = {};
       for (const r of data || []) skills[r.area] = r.level;
-      return json({ ok: true, areas: AREAS, levels: LEVEL_NAMES, default_level: DEFAULT_LEVEL, skills });
+      return json({ ok: true, areas: AREAS, levels: LEVEL_NAMES, default_level: PERSON_DEFAULT_LEVEL, skills });
     }
 
     if (action === "set_skill") {

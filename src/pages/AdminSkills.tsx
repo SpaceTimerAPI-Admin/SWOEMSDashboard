@@ -21,7 +21,7 @@ const sel: React.CSSProperties = {
 export default function AdminSkills() {
   const [areas, setAreas] = useState<string[]>([]);
   const [levels, setLevels] = useState<Record<string, string>>({});
-  const [def, setDef] = useState(2);
+  const [def, setDef] = useState(1);
   const [people, setPeople] = useState<Person[]>([]);
   const [work, setWork] = useState<Work[]>([]);
   const [loading, setLoading] = useState(true);
@@ -148,7 +148,7 @@ export default function AdminSkills() {
                     <td>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                         <select style={sel} value={w.need?.area ?? ""} aria-label="Skill area"
-                          onChange={e => void act({ action: "set_need", kind: w.kind, id: w.id, area: e.target.value, level: w.need?.level ?? def })}>
+                          onChange={e => void act({ action: "set_need", kind: w.kind, id: w.id, area: e.target.value, level: w.need?.level ?? 2 })}>
                           {!w.need && <option value="">Not rated</option>}
                           {areas.map(a => <option key={a} value={a}>{a}</option>)}
                         </select>

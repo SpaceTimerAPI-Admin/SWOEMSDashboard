@@ -1,6 +1,6 @@
 /**
  * Hidden skill traits (admin-only).
- *  - Each person has a level per skill area: 1 Learning, 2 Solid, 3 Expert. Anyone not rated counts as 2.
+ *  - Each person has a level per skill area: 1 Learning, 2 Solid, 3 Expert. Anyone not rated counts as 1 (Learning).
  *  - Each work order / project gets the area and level it needs, rated by Claude (same key and model as
  *    email-to-ticket filing). If the AI is unavailable, it falls back to level 2 in the ticket's tag area.
  *  - Shift start deals qualified work first (closest level match), plus at most one "stretch" item
@@ -12,7 +12,8 @@ import crypto from "crypto";
 export const AREAS = ["Lighting", "Sound", "Video", "Rides", "General"] as const;
 export type Area = (typeof AREAS)[number];
 export const LEVEL_NAMES: Record<number, string> = { 1: "Learning", 2: "Solid", 3: "Expert" };
-export const DEFAULT_LEVEL = 2;
+export const DEFAULT_LEVEL = 2;          // a work item with no rating yet counts as needing Solid
+export const PERSON_DEFAULT_LEVEL = 1;   // a person with no level set in an area counts as Learning
 export const STRETCH_PER_SHIFT = 1;
 
 const MODEL = process.env.TICKET_AI_MODEL || "claude-sonnet-4-6";
@@ -141,10 +142,10 @@ export async function queueSkillRating(job: { kind: WorkKind; id: string } | { b
   }
 }
 
-/** A person's level in each area (missing areas count as DEFAULT_LEVEL). */
+/** A person's level in each area (missing areas count as PERSON_DEFAULT_LEVEL). */
 export async function loadEmployeeSkills(supabase: any, employeeId: string): Promise<Map<Area, number>> {
   const { data, error } = await supabase.from("employee_skills").select("area, level").eq("employee_id", employeeId);
-  if (error) return new Map(); // table not created yet → everyone counts as level 2
+  if (error) return new Map(); // table not created yet → everyone counts as Learning
   return new Map((data || []).map((r: any) => [r.area as Area, Number(r.level)]));
 }
 
@@ -171,7 +172,7 @@ export async function loadNeeds(
 
 /** How far a job's need is above the person (negative or 0 = qualified, 1 = stretch, 2+ = not dealt). */
 export function gap(skills: Map<Area, number>, need: Need): number {
-  return need.level - (skills.get(need.area) ?? DEFAULT_LEVEL);
+  return need.level - (skills.get(need.area) ?? PERSON_DEFAULT_LEVEL);
 }
 
 /**
