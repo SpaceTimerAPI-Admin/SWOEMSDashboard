@@ -4,8 +4,10 @@
  *   - Show Techs: about 1/4 of the open Christmas tickets
  *   - EMS / Admin: 5 random open work orders
  * Tasks are drawn only from tickets nobody else on shift already has today, so no two
- * people share one. Safe to call more than once: someone already on shift just gets their
- * list back. Resets nightly because everything is keyed by business day. Auth required.
+ * people share one. Safe to call more than once: someone already on shift is topped up
+ * if they have fewer tasks than they should (e.g. nothing was free earlier, or the
+ * assignment table didn't exist yet), otherwise they just get their list back.
+ * Resets nightly because everything is keyed by business day. Auth required.
  */
 import type { Handler } from "@netlify/functions";
 import { requireSession } from "./_auth";
@@ -62,33 +64,43 @@ export const handler: Handler = async (event) => {
     let newlyAssigned = 0;
 
     if (!existing) {
-      // ignoreDuplicates: a double-tap can't create two shifts or deal two hands.
-      const { data: created, error: insErr } = await supabase
+      // ignoreDuplicates: a double-tap can't create two shifts.
+      const { error: insErr } = await supabase
         .from("showtech_shifts")
         .upsert({ business_day: day, employee_id: emp.id, employee_name: emp.name },
-                { onConflict: "business_day,employee_id", ignoreDuplicates: true })
-        .select("id");
+                { onConflict: "business_day,employee_id", ignoreDuplicates: true });
       if (insErr) return json({ ok: false, error: insErr.message }, 500);
+    }
 
-      if (created && created.length > 0) {
-        if (isShowTech) {
-          const openRes = await supabase.from("xmas_tickets").select("id").eq("status", "open");
-          if (openRes.error) return json({ ok: false, error: openRes.error.message }, 500);
-          const pool = (openRes.data || []).map((t: any) => String(t.id));
-          newlyAssigned = await deal(supabase, "xmas_task_assignments", day, emp, pool, shareSize(pool.length), true);
-          console.log(`[shift-start] ${emp.name} (show tech) on shift ${day}: ${newlyAssigned} of ${pool.length} Christmas tickets.`);
-        } else {
-          // Open work orders not held by the Show Tech group and not assigned to someone else.
-          const openRes = await supabase.from("tickets")
-            .select("id, assigned_to, assigned_to_show_tech").eq("status", "open");
-          if (openRes.error) return json({ ok: false, error: openRes.error.message }, 500);
-          const pool = (openRes.data || [])
-            .filter((t: any) => !t.assigned_to_show_tech && (!t.assigned_to || t.assigned_to === emp.id))
-            .map((t: any) => String(t.id));
-          newlyAssigned = await deal(supabase, "ems_task_assignments", day, emp, pool, EMS_TASKS, false);
-          console.log(`[shift-start] ${emp.name} (EMS) on shift ${day}: ${newlyAssigned} of ${pool.length} work orders.`);
-        }
+    // How many tasks this person already has today.
+    const table = isShowTech ? "xmas_task_assignments" : "ems_task_assignments";
+    const mineRes = await supabase.from(table).select("ticket_id").eq("business_day", day).eq("employee_id", emp.id);
+    if (mineRes.error) {
+      return json({ ok: false, error: isShowTech
+        ? mineRes.error.message
+        : "The EMS task table hasn't been set up yet — run the ems_task_assignments SQL in Supabase, then try again." }, 500);
+    }
+    const have = (mineRes.data || []).length;
+
+    if (isShowTech) {
+      // Show techs are dealt once; only retry if they ended up with nothing.
+      if (have === 0) {
+        const openRes = await supabase.from("xmas_tickets").select("id").eq("status", "open");
+        if (openRes.error) return json({ ok: false, error: openRes.error.message }, 500);
+        const pool = (openRes.data || []).map((t: any) => String(t.id));
+        newlyAssigned = await deal(supabase, table, day, emp, pool, shareSize(pool.length), true);
+        console.log(`[shift-start] ${emp.name} (show tech) ${day}: ${newlyAssigned} of ${pool.length} Christmas tickets.`);
       }
+    } else if (have < EMS_TASKS) {
+      // Open work orders not held by the Show Tech group and not assigned to someone else.
+      const openRes = await supabase.from("tickets")
+        .select("id, assigned_to, assigned_to_show_tech").eq("status", "open");
+      if (openRes.error) return json({ ok: false, error: openRes.error.message }, 500);
+      const pool = (openRes.data || [])
+        .filter((t: any) => !t.assigned_to_show_tech && (!t.assigned_to || t.assigned_to === emp.id))
+        .map((t: any) => String(t.id));
+      newlyAssigned = await deal(supabase, table, day, emp, pool, EMS_TASKS - have, false);
+      console.log(`[shift-start] ${emp.name} (EMS) ${day}: +${newlyAssigned} (had ${have}) from ${pool.length} eligible work orders.`);
     }
 
     const data = await loadTasks(supabase, emp);

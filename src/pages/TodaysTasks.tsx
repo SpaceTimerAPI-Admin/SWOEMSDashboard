@@ -193,7 +193,13 @@ export default function TodaysTasks() {
               <div style={{ fontSize: 30, marginBottom: 8 }}>{isShowTech ? "🎄" : "🔧"}</div>
               <div style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.6 }}>
                 You're on shift, but there were no unclaimed open {isShowTech ? "Christmas tickets" : "work orders"} to assign.
+                {!isShowTech && " Only open work orders that aren't assigned to someone else or to the Show Tech group can be given out."}
               </div>
+              {error && <div style={{ fontSize: 13, color: "#f87171", marginTop: 10 }}>{error}</div>}
+              <button className="btn" style={{ marginTop: 14, width: "100%", padding: "11px 0", fontSize: 14 }}
+                onClick={startShift} disabled={starting}>
+                {starting ? "Checking…" : `Check for ${isShowTech ? "tickets" : "work orders"} again`}
+              </button>
             </div>
           )}
 
