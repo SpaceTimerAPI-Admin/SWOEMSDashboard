@@ -14,6 +14,7 @@ import {
 } from "../lib/api";
 import { getProfile, getRole } from "../lib/auth";
 import BarcodeInput from "../components/BarcodeInput";
+import MapSpotEditor from "../components/MapSpotEditor";
 
 type Ticket = any;
 
@@ -532,6 +533,9 @@ export default function TicketDetail() {
               )}
             </div>
           </div>
+
+          {/* Park map spot (admins only; renders nothing for others) */}
+          {getRole() === "admin" && ticket.id && <MapSpotEditor ticketId={ticket.id} />}
 
           {ticket.details && (
             <div className="card" style={{ padding: "14px 15px", marginBottom: 10 }}>

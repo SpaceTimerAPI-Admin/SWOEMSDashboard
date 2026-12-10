@@ -2,13 +2,14 @@
  * GET /api/office-dashboard
  * Public endpoint — no auth required.
  * Aggregates everything for the office display: stats, today's events, who is on
- * shift with their task progress, open Christmas tickets for the park map, and
- * work orders completed today.
+ * shift with their task progress, open Christmas tickets (phone GPS) and open EMS work
+ * orders (AI-placed park spots) for the park map, and work orders completed today.
  */
 import type { Handler } from "@netlify/functions";
 import { supabaseAdmin } from "./_supabase";
 import { json } from "./_shared";
 import { loadTasks } from "./_shift-tasks";
+import { queueUnplacedTickets } from "./_map-place";
 
 const TZ = "America/New_York";
 
@@ -38,7 +39,7 @@ function todayRange() {
   return { start: start.toISOString(), end: now.toISOString() };
 }
 
-export const handler: Handler = async () => {
+export const handler: Handler = async (event) => {
   try {
     const supabase = supabaseAdmin();
     const { start, end } = todayRange();
@@ -167,6 +168,37 @@ export const handler: Handler = async () => {
       created_at: t.created_at,
     }));
 
+    // Open EMS work orders for the park map (spot picked by AI or an admin — see _map-place.ts).
+    // Kept separate so the dashboard still works if the map columns aren't there yet.
+    let emsMap: any[] = [];
+    let emsUnplaced = 0;
+    try {
+      const { data: mapRows, error: mapErr } = await supabase
+        .from("tickets")
+        .select("id, title, location, details, tag, created_at, sla_due_at, map_lat, map_lon, map_confidence, map_input, employees!tickets_assigned_to_fkey(name)")
+        .eq("status", "open")
+        .order("created_at", { ascending: false });
+      if (mapErr) throw new Error(mapErr.message);
+      for (const t of mapRows || []) {
+        const lat = t.map_lat != null ? Number(t.map_lat) : null;
+        const lon = t.map_lon != null ? Number(t.map_lon) : null;
+        const due = t.sla_due_at ? new Date(t.sla_due_at).getTime() : null;
+        if (lat == null || lon == null || !Number.isFinite(lat) || !Number.isFinite(lon)) { emsUnplaced++; continue; }
+        emsMap.push({
+          id: t.id, title: t.title, location: t.location, details: t.details || "",
+          tag: t.tag || "Misc", created_at: t.created_at, sla_due_at: t.sla_due_at,
+          is_overdue: due != null && due < now.getTime(),
+          hours_left: due != null ? Math.max(0, Math.round((due - now.getTime()) / 3_600_000)) : null,
+          assigned_name: (t as any).employees?.name || null,
+          lat, lon, confidence: t.map_confidence === "low" ? "low" : "high",
+        });
+      }
+      // Place any open tickets that don't have a spot yet (runs in the background).
+      if ((mapRows || []).some((t: any) => t.map_input == null)) await queueUnplacedTickets(event, supabase, 3);
+    } catch (e: any) {
+      console.error("[office-dashboard] EMS map:", e?.message);
+    }
+
     const beoEvents = (beoRes.data || []).map((ev: any) => {
       const actions = ev.beo_actions || [];
       const setup  = actions.find((a: any) => a.action_type === "setup");
@@ -197,6 +229,8 @@ export const handler: Handler = async () => {
       beo_events: beoEvents,
       on_shift: onShift,
       xmas_open: xmasOpen,
+      ems_map: emsMap,
+      ems_unplaced: emsUnplaced,
     });
   } catch (e: any) {
     return json({ ok: false, error: e?.message || "Server error" }, 500);

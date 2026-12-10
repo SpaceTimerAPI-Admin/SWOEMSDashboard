@@ -4,6 +4,7 @@ import { supabaseAdmin } from "./_supabase";
 import { badRequest, json, unauthorized } from "./_shared";
 import { postGroupMe } from "./_groupme";
 import { queueSkillRating } from "./_skills";
+import { queuePlacement } from "./_map-place";
 
 export const handler: Handler = async (event) => {
   try {
@@ -52,6 +53,8 @@ export const handler: Handler = async (event) => {
 
     // Hidden skill rating for shift dealing (admin-only, runs in the background).
     await queueSkillRating({ kind: "ticket", id: data.id });
+    // Park map: work out where this goes in the background (doesn't delay the ticket).
+    await queuePlacement(event, data.id);
 
     try {
       const base = (process.env.SITE_BASE_URL || "").replace(/\/$/, "");

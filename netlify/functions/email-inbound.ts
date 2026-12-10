@@ -19,6 +19,7 @@
 import type { Handler } from "@netlify/functions";
 import crypto from "crypto";
 import { supabaseAdmin } from "./_supabase";
+import { queuePlacement } from "./_map-place";
 import { postGroupMe } from "./_groupme";
 import { classifyEmail, knownLocations } from "./_ticket-ai";
 import { queueSkillRating } from "./_skills";
@@ -184,6 +185,9 @@ export const handler: Handler = async (event) => {
     await queueSkillRating({ kind: "ticket", id: ticket.id }); // hidden skill rating (admin-only)
 
     await supabase.from("inbound_emails").insert({ email_id: emailId, ticket_id: ticket.id, kind: "request" });
+
+    // Park map: place it in the background.
+    await queuePlacement(event, ticket.id);
 
     const token = newToken();
     const requesterRow = {

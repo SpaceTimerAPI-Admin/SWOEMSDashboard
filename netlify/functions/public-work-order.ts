@@ -11,6 +11,7 @@
  */
 import type { Handler } from "@netlify/functions";
 import { supabaseAdmin } from "./_supabase";
+import { queuePlacement } from "./_map-place";
 import { json, badRequest } from "./_shared";
 import { postGroupMe } from "./_groupme";
 import { queueSkillRating } from "./_skills";
@@ -143,6 +144,9 @@ export const handler: Handler = async (event) => {
 
     if (ticketErr || !ticket) return json({ ok: false, error: ticketErr?.message || "Failed to create ticket" }, 500);
     await queueSkillRating({ kind: "ticket", id: ticket.id }); // hidden skill rating (admin-only)
+
+    // Park map: the AI reads the department and description to place it, in the background.
+    await queuePlacement(event, ticket.id);
 
     const ticketLink = `${SITE_URL}/tickets/${ticket.id}`;
 
