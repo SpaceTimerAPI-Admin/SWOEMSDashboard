@@ -36,6 +36,13 @@ export const handler: Handler = async (event) => {
       updates.pin_hash = await bcrypt.hash(body.pin, 10);
     }
 
+    // An admin can't lock themselves out: no self-deactivation and no dropping their own admin role
+    const selfId = (session.employee as any).id;
+    if (id === selfId) {
+      if (updates.is_active === false) return badRequest("You can't deactivate your own account");
+      if (updates.role && updates.role !== "admin") return badRequest("You can't remove your own admin role");
+    }
+
     if (Object.keys(updates).length === 0) return badRequest("Nothing to update");
 
     const supabase = supabaseAdmin();
