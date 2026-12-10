@@ -41,6 +41,7 @@ import InventoryNew from "./pages/InventoryNew";
 import InventoryDetail from "./pages/InventoryDetail";
 import BottomNav from "./components/BottomNav";
 import ShowTechNav from "./components/ShowTechNav";
+import ShiftGate from "./components/ShiftGate";
 import AskElijah from "./components/AskElijah";
 import { isAuthed, clearToken, clearProfile, getRole } from "./lib/auth";
 
@@ -174,6 +175,8 @@ export default function App() {
       </Routes>
 
       {!isPublic && (isShowTech ? <ShowTechNav /> : <BottomNav />)}
+      {/* Show Techs: daily start-shift briefing on any page until they start their shift */}
+      {!isPublic && isShowTech && <ShiftGate />}
       {!isPublic && isAuthed() && !isShowTech && <AskElijah />}
     </>
   );
