@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import BarcodeInput from "../components/BarcodeInput";
 
-const CATEGORIES = ["Lighting", "Sound", "Video", "Rides", "Other"];
+const CATEGORIES = ["Lighting", "Sound", "Video", "Rides", "Atmos", "Other"];
 
 async function apiFetch(path: string, opts: RequestInit = {}) {
   const token = localStorage.getItem("md_session_token") || localStorage.getItem("swoems_token") || "";

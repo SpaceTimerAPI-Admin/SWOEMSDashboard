@@ -47,7 +47,7 @@ const CATEGORIES = [
   "Audio Speakers", "Amplifiers", "Microphones", "Audio Mixers / Consoles",
   "Signal Processors", "Wireless Systems", "Video Projectors", "LED Screens / Panels",
   "Video Cameras", "Video Switchers", "Playback Systems", "Rigging / Hardware",
-  "Misc / Other",
+  "Atmos", "Misc / Other",
 ];
 
 const EVENT_ACTIONS: { event_type: string; label: string; icon: string; locationLabel: string; locationPlaceholder: string; locationRequired: boolean; needsTakenBy?: boolean; needsVendor?: boolean; needsCondition?: boolean; statusFilter?: string[] }[] = [

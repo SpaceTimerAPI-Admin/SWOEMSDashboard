@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import BarcodeInput from "../components/BarcodeInput";
 
-const CATEGORIES = ["Lighting", "Sound", "Video", "Rides", "Other"];
+const CATEGORIES = ["Lighting", "Sound", "Video", "Rides", "Atmos", "Other"];
 const STATUSES = [
   { value: "in_storage",  label: "In Storage",   color: "#6ee7b7", bg: "rgba(52,211,153,0.15)"  },
   { value: "checked_out", label: "Checked Out",  color: "#fcd34d", bg: "rgba(251,191,36,0.15)"  },
