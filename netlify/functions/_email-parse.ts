@@ -169,3 +169,37 @@ export function isAutoReply(subject: string, headers: Record<string, any> = {}):
   if (/^(bulk|junk|auto_reply|list)$/.test(h["precedence"] || "")) return true;
   return /^(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|autoreply|undeliverable|delivery status notification)/i.test(String(subject || "").trim());
 }
+
+/** Drops Outlook's inline-image placeholders ("[cid:…]", "[Logo… Description automatically generated]"). */
+export function stripInlineImages(text: string): string {
+  return String(text || "")
+    .replace(/\[cid:[^\]]*\]/gi, "")
+    .split("\n")
+    .filter(line => !/^\s*\[[^\]]*description automatically generated[^\]]*\]\s*$/i.test(line))
+    .map(line => line.replace(/[ \t]+$/g, ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * What the forwarder actually typed above a forward, without their email signature.
+ * Cuts at a "-- " signature line or at the first line that is just the forwarder's name
+ * ("Anthony McHugh" or "McHugh, Anthony"), so a forward with no note comes back empty.
+ */
+export function cleanForwarderNote(note: string, names: (string | null | undefined)[]): string {
+  const variants = new Set<string>();
+  for (const raw of names) {
+    const n = String(raw || "").trim().toLowerCase();
+    if (!n) continue;
+    variants.add(n);
+    const m = n.match(/^([^,]+),\s*(.+)$/); // "doe, jane" -> "jane doe"
+    if (m) variants.add(`${m[2].trim()} ${m[1].trim()}`);
+  }
+  const lines = stripInlineImages(note).split("\n");
+  const cut = lines.findIndex(l => {
+    const t = l.trim().toLowerCase();
+    return t === "--" || t === "-- " || variants.has(t);
+  });
+  return (cut >= 0 ? lines.slice(0, cut) : lines).join("\n").trim();
+}

@@ -23,7 +23,7 @@ import { queuePlacement } from "./_map-place";
 import { postGroupMe } from "./_groupme";
 import { classifyEmail, knownLocations } from "./_ticket-ai";
 import { queueSkillRating } from "./_skills";
-import { isAutoReply, parseAddress, parseForwarded, stripQuoted, htmlToText } from "./_email-parse";
+import { cleanForwarderNote, isAutoReply, parseAddress, parseForwarded, stripInlineImages, stripQuoted, htmlToText } from "./_email-parse";
 import {
   displayName, getRequester, newToken, receivedEmail, sendToRequester, SITE_URL, shortId, ticketIdFromAddress,
 } from "./_requester";
@@ -53,6 +53,38 @@ function lowerHeaders(h: Record<string, any> = {}) {
   const out: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(h)) out[k.toLowerCase()] = v == null ? undefined : String(v);
   return out;
+}
+
+/**
+ * Claims an email before anything is created, so a webhook retry (or two deliveries at once)
+ * can never file it twice. The email id is the table's primary key, so only one caller wins.
+ * A claim left behind by a run that crashed or timed out (still "processing" after 2 minutes)
+ * can be taken over by the retry. Returns "ok", "taken" (already handled) or "no-table".
+ */
+async function claimEmail(supabase: any, emailId: string): Promise<"ok" | "taken" | "no-table"> {
+  const { error } = await supabase.from("inbound_emails").insert({ email_id: emailId, ticket_id: null, kind: "processing" });
+  if (!error) return "ok";
+  if (error.code !== "23505") {
+    console.error("[email-inbound] Could not record the email (duplicate check off for this one):", error.message);
+    return "no-table";
+  }
+  const stale = new Date(Date.now() - 2 * 60_000).toISOString();
+  const { data } = await supabase
+    .from("inbound_emails")
+    .update({ created_at: new Date().toISOString() })
+    .eq("email_id", emailId).eq("kind", "processing").lt("created_at", stale)
+    .select("email_id").maybeSingle();
+  return data ? "ok" : "taken";
+}
+
+async function finishClaim(supabase: any, emailId: string, kind: "request" | "reply" | "ignored", ticketId: string | null) {
+  const { error } = await supabase.from("inbound_emails").update({ kind, ticket_id: ticketId }).eq("email_id", emailId);
+  if (error) console.error("[email-inbound] Could not update the email record:", error.message);
+}
+
+/** Lets a retry try again after a failure that happened before anything was created. */
+async function releaseClaim(supabase: any, emailId: string) {
+  await supabase.from("inbound_emails").delete().eq("email_id", emailId).eq("kind", "processing");
 }
 
 function asList(v: any): string[] {
@@ -95,9 +127,9 @@ export const handler: Handler = async (event) => {
   try {
     const supabase = supabaseAdmin();
 
-    // Webhook retried? Each email is handled once.
-    const { data: seen } = await supabase.from("inbound_emails").select("email_id").eq("email_id", emailId).maybeSingle();
-    if (seen) return reply(200, "Already processed");
+    // Webhook retried? Each email is handled once: claim it before creating anything.
+    const claim = await claimEmail(supabase, emailId);
+    if (claim === "taken") return reply(200, "Already processed");
 
     // The webhook only carries metadata — fetch the full email.
     const res = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`, {
@@ -105,6 +137,7 @@ export const handler: Handler = async (event) => {
     });
     if (!res.ok) {
       console.error("[email-inbound] Could not fetch email:", res.status, (await res.text()).slice(0, 300));
+      await releaseClaim(supabase, emailId);
       return reply(502, "Fetch failed"); // Resend will retry
     }
     const email: any = await res.json();
@@ -118,26 +151,27 @@ export const handler: Handler = async (event) => {
 
     if (replyTicketId) {
       const { data: ticket } = await supabase.from("tickets").select("id, title, status").eq("id", replyTicketId).maybeSingle();
-      if (!ticket) return reply(200, "Unknown ticket");
-      await supabase.from("inbound_emails").insert({ email_id: emailId, ticket_id: ticket.id, kind: "reply" });
+      if (!ticket) { await finishClaim(supabase, emailId, "ignored", null); return reply(200, "Unknown ticket"); }
 
-      if (isAutoReply(subject, email?.headers)) return reply(200, "Auto-reply ignored");
+      if (isAutoReply(subject, email?.headers)) { await finishClaim(supabase, emailId, "ignored", ticket.id); return reply(200, "Auto-reply ignored"); }
 
       const full = String(email?.text || "") || htmlToText(email?.html || "");
-      const text = (stripQuoted(full) || full.trim()).slice(0, 6000);
-      if (!text) return reply(200, "Empty reply");
+      const text = stripInlineImages(stripQuoted(full) || full.trim()).slice(0, 6000);
+      if (!text) { await finishClaim(supabase, emailId, "ignored", ticket.id); return reply(200, "Empty reply"); }
 
       const r = await getRequester(supabase, ticket.id);
       const { emp, isStaff } = await actingEmployee(supabase, sender);
       const commenter = (isStaff ? emp?.id : r?.forwarded_by) || emp?.id;
-      if (!commenter) return reply(500, "No employee to attribute the reply to");
+      if (!commenter) { await releaseClaim(supabase, emailId); return reply(500, "No employee to attribute the reply to"); }
 
       const who = isStaff ? emp.name : `${senderName ? `${senderName} ` : ""}<${sender}>`;
-      await supabase.from("ticket_comments").insert({
+      const { error: cErr } = await supabase.from("ticket_comments").insert({
         ticket_id: ticket.id,
         employee_id: commenter,
         comment: `📧 Email reply from ${who}:\n${text}`,
       });
+      if (cErr) { console.error("[email-inbound] Reply comment failed:", cErr.message); await releaseClaim(supabase, emailId); return reply(500, "Comment failed"); }
+      await finishClaim(supabase, emailId, "reply", ticket.id);
       await supabase.from("tickets").update({ updated_at: new Date().toISOString() }).eq("id", ticket.id);
 
       return reply(200, "Reply added");
@@ -145,16 +179,18 @@ export const handler: Handler = async (event) => {
 
     // ── New request ──
     if (isAutoReply(subject, email?.headers)) {
-      await supabase.from("inbound_emails").insert({ email_id: emailId, ticket_id: null, kind: "request" });
+      await finishClaim(supabase, emailId, "ignored", null);
       return reply(200, "Auto-reply ignored");
     }
 
     const { emp, isStaff } = await actingEmployee(supabase, sender);
-    if (!emp) { console.error("[email-inbound] No active admin account to create tickets under."); return reply(500, "No admin"); }
+    if (!emp) { console.error("[email-inbound] No active admin account to create tickets under."); await releaseClaim(supabase, emailId); return reply(500, "No admin"); }
     const forwarderName = isStaff ? emp.name : (senderName || sender);
 
     const p = parseForwarded({ text: email?.text, html: email?.html, subject, fromEmail: sender, fromName: forwarderName });
-    const details = (p.body || "(no message body)").slice(0, 8000);
+    // Outlook puts "[cid:…]" placeholders where pictures were, and the forwarder's signature above the forward.
+    p.forwarderNote = cleanForwarderNote(p.forwarderNote, [isStaff ? emp.name : null, senderName]);
+    const details = (stripInlineImages(p.body) || "(no message body)").slice(0, 8000);
     const now = new Date();
 
     // AI fills in title, location, category and urgency (falls back to defaults if unavailable).
@@ -181,13 +217,9 @@ export const handler: Handler = async (event) => {
       })
       .select("id")
       .single();
-    if (tErr || !ticket) { console.error("[email-inbound] Ticket insert failed:", tErr?.message); return reply(500, "Insert failed"); }
-    await queueSkillRating({ kind: "ticket", id: ticket.id }); // hidden skill rating (admin-only)
-
-    await supabase.from("inbound_emails").insert({ email_id: emailId, ticket_id: ticket.id, kind: "request" });
-
-    // Park map: place it in the background.
-    await queuePlacement(event, ticket.id);
+    if (tErr || !ticket) { console.error("[email-inbound] Ticket insert failed:", tErr?.message); await releaseClaim(supabase, emailId); return reply(500, "Insert failed"); }
+    if (claim === "ok") await finishClaim(supabase, emailId, "request", ticket.id);
+    else await supabase.from("inbound_emails").insert({ email_id: emailId, ticket_id: ticket.id, kind: "request" });
 
     const token = newToken();
     const requesterRow = {
@@ -221,6 +253,7 @@ export const handler: Handler = async (event) => {
     const notes = [
       `📧 Email request${p.forwarded ? ` forwarded by ${forwarderName}${isStaff ? "" : ` <${sender}>`}` : ""}\nFrom: ${who}${p.sent ? `\nSent: ${p.sent}` : ""}\nSubject: ${p.subject}`,
       ...(p.forwarderNote ? [`Note from ${forwarderName}: ${p.forwarderNote.slice(0, 2000)}`] : []),
+      ...(requesterSaved || !p.requesterEmail ? [] : [`⚠️ The requester's record didn't save, so they have no working status link and won't get update or closure emails. Check the email-inbound logs.`]),
       ai.ai
         ? `🤖 AI filed this as: ${ai.location} · ${ai.tag}${ai.urgent ? " · URGENT (due in 1 day)" : ""}\n${ai.reason}`
         : `🤖 AI couldn't classify this email — location and category were left as defaults.`,
@@ -246,6 +279,10 @@ export const handler: Handler = async (event) => {
         `🔗 ${SITE_URL}/tickets/${ticket.id}`,
       ].join("\n"));
     } catch {}
+
+    // Background extras, last so they never hold up the ticket or the requester's email:
+    // hidden skill rating (admin-only) and the park map pin.
+    await Promise.all([queueSkillRating({ kind: "ticket", id: ticket.id }), queuePlacement(event, ticket.id)]);
 
     return reply(200, "Created");
   } catch (e: any) {
