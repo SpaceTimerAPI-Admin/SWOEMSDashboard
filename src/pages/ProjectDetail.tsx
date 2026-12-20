@@ -12,6 +12,7 @@ import {
   reopenProject,
 } from "../lib/api";
 import { getProfile, getRole } from "../lib/auth";
+import QuotesCard from "../components/QuotesCard";
 
 type Project = any;
 
@@ -71,8 +72,8 @@ export default function ProjectDetail() {
     } finally { setBusy(false); }
   }
 
-  async function load() {
-    setLoading(true);
+  async function load(quiet = false) {
+    if (!quiet) setLoading(true);
     setError(null);
     try {
       const res: any = await getProject(projectId);
@@ -333,6 +334,11 @@ export default function ProjectDetail() {
               <div className="detail-label">Details</div>
               <div className="prewrap detail-value" style={{ marginTop: 4 }}>{project.details}</div>
             </div>
+          )}
+
+          {/* Quotes for PO approval (EMS + Admin) */}
+          {(getRole() === "ems" || getRole() === "admin") && project.id && (
+            <QuotesCard work={{ kind: "project", id: project.id }} isClosed={isClosed} onChanged={() => void load(true)} />
           )}
 
           <div className="card" style={{ padding: "14px 15px", marginBottom: 10 }}>

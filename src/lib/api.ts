@@ -494,31 +494,41 @@ export async function adminSkills(body: Record<string, unknown>): Promise<ApiRes
 
 // -------------------- Quotes (PO approval) --------------------
 
+/** A work order is a ticket or a project. */
+export type WorkRef = { kind: "ticket" | "project"; id: string };
+const workParam = (w: WorkRef) => (w.kind === "ticket" ? { ticket_id: w.id } : { project_id: w.id });
+
 export type TicketQuote = {
-  id: string; ticket_id: string; file_name: string; file_size: number | null; note: string | null;
+  id: string; ticket_id: string | null; project_id: string | null; file_name: string; file_size: number | null; note: string | null;
   created_at: string; uploaded_by_name: string | null;
   sent_to: string[]; sent_cc_count: number;
   first_sent_at: string | null; last_sent_at: string | null; next_follow_up_at: string | null;
   follow_up_count: number; last_error: string | null;
   po_received_at: string | null; po_received_by_name: string | null;
+  follow_up_after_close: boolean; paused_closed: boolean;
   view_url: string | null;
 };
 
-export async function listTicketQuotes(ticket_id: string) {
+export async function listTicketQuotes(w: WorkRef) {
+  const q = w.kind === "ticket" ? `ticket_id=${encodeURIComponent(w.id)}` : `project_id=${encodeURIComponent(w.id)}`;
   return apiFetch<{ available: boolean; quotes: TicketQuote[]; approvers: { name: string }[]; missing_approvers: string[] }>(
-    `/api/ticket-quotes?ticket_id=${encodeURIComponent(ticket_id)}`);
+    `/api/ticket-quotes?${q}`);
 }
 
-export async function getQuoteUploadUrl(ticket_id: string, file_name: string, size: number) {
+export async function getQuoteUploadUrl(w: WorkRef, file_name: string, size: number) {
   return apiFetch<{ upload_url: string; storage_path: string }>("/api/ticket-quotes", {
-    method: "POST", body: { action: "upload_url", ticket_id, file_name, size },
+    method: "POST", body: { action: "upload_url", ...workParam(w), file_name, size },
   });
 }
 
-export async function sendTicketQuote(input: { ticket_id: string; storage_path: string; file_name: string; note?: string }) {
-  return apiFetch<{ quote: TicketQuote }>("/api/ticket-quotes", { method: "POST", body: { action: "send", ...input } });
+export async function sendTicketQuote(w: WorkRef, input: { storage_path: string; file_name: string; note?: string }) {
+  return apiFetch<{ quote: TicketQuote }>("/api/ticket-quotes", { method: "POST", body: { action: "send", ...workParam(w), ...input } });
 }
 
 export async function setQuotePoReceived(quote_id: string, received: boolean) {
   return apiFetch<{ quote: TicketQuote }>("/api/ticket-quotes", { method: "POST", body: { action: "po_received", quote_id, received } });
+}
+
+export async function setQuoteFollowUpAfterClose(quote_id: string, enabled: boolean) {
+  return apiFetch<{ quote: TicketQuote }>("/api/ticket-quotes", { method: "POST", body: { action: "after_close", quote_id, enabled } });
 }

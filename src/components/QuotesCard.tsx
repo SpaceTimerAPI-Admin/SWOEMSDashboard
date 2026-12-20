@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { getQuoteUploadUrl, listTicketQuotes, sendTicketQuote, setQuotePoReceived, TicketQuote } from "../lib/api";
+import { getQuoteUploadUrl, listTicketQuotes, sendTicketQuote, setQuoteFollowUpAfterClose, setQuotePoReceived, TicketQuote, WorkRef } from "../lib/api";
 
 const MAX_BYTES = 15 * 1024 * 1024;
 
@@ -17,11 +17,12 @@ function joinNames(names: string[]) {
 }
 
 /**
- * Work order card: attach a PDF quote, which is emailed to leadership for PO approval with all EMS CC'd.
+ * Work order card (tickets and projects): attach a PDF quote, which is emailed to leadership for PO approval with all EMS CC'd.
  * Approval stays in email. Follow-ups go out every 2 weeks until "PO response received" is ticked here.
+ * Closed work orders aren't followed up unless "keep following up after it's closed" is ticked on the quote.
  * EMS + Admin only (the page doesn't render it for Show Techs, and the API refuses them).
  */
-export default function QuotesCard({ ticketId, isClosed, onChanged }: { ticketId: string; isClosed: boolean; onChanged?: () => void }) {
+export default function QuotesCard({ work, isClosed, onChanged }: { work: WorkRef; isClosed: boolean; onChanged?: () => void }) {
   const [available, setAvailable] = useState(false);
   const [quotes, setQuotes] = useState<TicketQuote[]>([]);
   const [approvers, setApprovers] = useState<string[]>([]);
@@ -34,13 +35,13 @@ export default function QuotesCard({ ticketId, isClosed, onChanged }: { ticketId
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function load() {
-    const r = await listTicketQuotes(ticketId);
+    const r = await listTicketQuotes(work);
     if (!r.ok) return;
     setAvailable(r.data.available);
     setQuotes(r.data.quotes || []);
     setApprovers((r.data.approvers || []).map(a => a.name));
   }
-  useEffect(() => { void load(); }, [ticketId]);
+  useEffect(() => { void load(); }, [work.kind, work.id, isClosed]);
 
   if (!available) return null;
 
@@ -59,11 +60,11 @@ export default function QuotesCard({ ticketId, isClosed, onChanged }: { ticketId
     if (!file) return;
     setBusy(true); setError(null);
     try {
-      const u = await getQuoteUploadUrl(ticketId, file.name, file.size);
+      const u = await getQuoteUploadUrl(work, file.name, file.size);
       if (!u.ok) throw new Error(u.error);
       const put = await fetch(u.data.upload_url, { method: "PUT", headers: { "Content-Type": "application/pdf" }, body: file });
       if (!put.ok) throw new Error("Upload failed. Please try again.");
-      const s = await sendTicketQuote({ ticket_id: ticketId, storage_path: u.data.storage_path, file_name: file.name, note: note.trim() || undefined });
+      const s = await sendTicketQuote(work, { storage_path: u.data.storage_path, file_name: file.name, note: note.trim() || undefined });
       if (!s.ok) throw new Error(s.error);
       setFile(null); setNote("");
       setDone(`Sent to ${joinNames(approvers) || "leadership"} for PO approval.`);
@@ -75,8 +76,14 @@ export default function QuotesCard({ ticketId, isClosed, onChanged }: { ticketId
   }
 
   async function toggle(q: TicketQuote, received: boolean) {
+    await update(q, () => setQuotePoReceived(q.id, received));
+  }
+  async function toggleAfterClose(q: TicketQuote, enabled: boolean) {
+    await update(q, () => setQuoteFollowUpAfterClose(q.id, enabled));
+  }
+  async function update(q: TicketQuote, call: () => ReturnType<typeof setQuotePoReceived>) {
     setToggling(q.id); setError(null); setDone(null);
-    const r = await setQuotePoReceived(q.id, received);
+    const r = await call();
     setToggling(null);
     if (!r.ok) { setError(r.error); return; }
     setQuotes(prev => prev.map(x => x.id === q.id ? r.data.quote : x));
@@ -114,7 +121,7 @@ export default function QuotesCard({ ticketId, isClosed, onChanged }: { ticketId
           <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text)", overflowWrap: "anywhere" }}>📄 {file.name} <span style={{ fontWeight: 400, color: "var(--muted)" }}>· {fmtSize(file.size)}</span></div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 6, lineHeight: 1.5 }}>
             This emails the PDF to <strong style={{ color: "#c7d2fe" }}>{joinNames(approvers) || "leadership"}</strong> for PO approval, with all EMS copied.
-            They approve by replying to the email. A reminder goes out every 2 weeks until you tick "PO response received" here.
+            They approve by replying to the email. A reminder goes out every 2 weeks until you tick "PO response received" here or close the work order.
           </div>
           <textarea
             className="textarea" value={note} onChange={e => setNote(e.target.value)} rows={2}
@@ -153,6 +160,7 @@ export default function QuotesCard({ ticketId, isClosed, onChanged }: { ticketId
                 <div style={{ fontSize: 12, marginTop: 6, color: received ? "#6ee7b7" : "#fcd34d" }}>
                   {received
                     ? `✅ PO response received ${fmtDate(q.po_received_at)}${q.po_received_by_name ? ` (ticked by ${q.po_received_by_name})` : ""}. No more follow-ups.`
+                    : q.paused_closed ? "⏸ Waiting on PO response. No follow-ups while the work order is closed."
                     : q.next_follow_up_at ? `⏰ Next follow-up ${fmtDate(q.next_follow_up_at)}` : "⏰ Waiting on PO response"}
                 </div>
                 {!received && q.last_error && (
@@ -162,6 +170,12 @@ export default function QuotesCard({ ticketId, isClosed, onChanged }: { ticketId
                   <input type="checkbox" checked={received} disabled={toggling === q.id} onChange={e => toggle(q, e.target.checked)} />
                   PO response received {toggling === q.id && <span className="spinner" />}
                 </label>
+                {!received && (
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>
+                    <input type="checkbox" checked={q.follow_up_after_close} disabled={toggling === q.id} onChange={e => toggleAfterClose(q, e.target.checked)} />
+                    Keep following up after this work order is closed
+                  </label>
+                )}
               </div>
             );
           })}

@@ -547,7 +547,7 @@ export default function TicketDetail() {
 
           {/* Quotes for PO approval (EMS + Admin) */}
           {(getRole() === "ems" || getRole() === "admin") && ticket.id && (
-            <QuotesCard ticketId={ticket.id} isClosed={isClosed} onChanged={() => void load(true)} />
+            <QuotesCard work={{ kind: "ticket", id: ticket.id }} isClosed={isClosed} onChanged={() => void load(true)} />
           )}
 
           {/* Always-visible inventory card — scan to attach items any time the ticket is open */}

@@ -20,6 +20,26 @@ export const QUOTE_APPROVERS: string[] = (process.env.QUOTE_APPROVER_NAMES || "B
 
 export type Approver = { id: string; name: string; email: string };
 
+/** A work order lives in tickets or in projects (the site treats both as work orders). */
+export type WorkKind = "ticket" | "project";
+export type Work = { kind: WorkKind; id: string; title: string; location?: string | null; tag?: string | null; status?: string | null };
+
+export const workTable = (k: WorkKind) => (k === "ticket" ? "tickets" : "projects");
+export const workPath = (w: { kind: WorkKind; id: string }) => `${SITE_URL}/${w.kind === "ticket" ? "tickets" : "projects"}/${w.id}`;
+export const isClosedStatus = (s?: string | null) => s === "closed" || s === "done";
+
+/** Loads a work order (ticket or project) by kind + id. */
+export async function getWork(supabase: any, kind: WorkKind, id: string): Promise<Work | null> {
+  const { data } = await supabase.from(workTable(kind)).select("id, title, location, tag, status").eq("id", id).maybeSingle();
+  return data ? { kind, ...data } : null;
+}
+
+/** Adds a staff-only line to the work order's history. Projects have no internal flag; their history is staff-only anyway. */
+export async function addHistoryNote(supabase: any, w: { kind: WorkKind; id: string }, employeeId: string, comment: string) {
+  if (w.kind === "ticket") await supabase.from("ticket_comments").insert({ ticket_id: w.id, employee_id: employeeId, comment, is_internal: true });
+  else await supabase.from("project_comments").insert({ project_id: w.id, employee_id: employeeId, comment });
+}
+
 /** Leadership accounts (active, with an email). Missing names are returned so the caller can say who. */
 export async function getApprovers(supabase: any): Promise<{ approvers: Approver[]; missing: string[] }> {
   const { data } = await supabase.from("employees").select("id, name, email, is_active").eq("is_active", true);
@@ -65,7 +85,7 @@ export function quoteSubject(ticketTitle: string, ticketId: string, followUp: bo
 }
 
 export function quoteEmailHtml(o: {
-  approvers: Approver[]; ticket: { id: string; title: string; location?: string | null; tag?: string | null };
+  approvers: Approver[]; ticket: Work;
   fileName: string; note?: string | null; sentBy: string; followUp?: { number: number; firstSentAt: string } | null;
 }) {
   const t = o.ticket;
@@ -94,7 +114,7 @@ export function quoteEmailHtml(o: {
     Please reply all with the PO or your decision, so the EMS team sees it.
   </div>
   <div style="text-align:center;margin-top:22px;">
-    <a href="${escapeHtml(`${SITE_URL}/tickets/${t.id}`)}" style="display:inline-block;background:#4f46e5;color:#fff;font-size:14px;font-weight:700;padding:12px 28px;border-radius:10px;text-decoration:none;">Open work order →</a>
+    <a href="${escapeHtml(workPath(t))}" style="display:inline-block;background:#4f46e5;color:#fff;font-size:14px;font-weight:700;padding:12px 28px;border-radius:10px;text-decoration:none;">Open work order →</a>
   </div>
   <div style="font-size:11px;color:#4b5563;text-align:center;margin-top:20px;line-height:1.6;">
     A reminder goes out every 2 weeks until EMS marks the PO response as received on the work order.<br/>
@@ -121,7 +141,7 @@ export function looksLikePdf(buf: Buffer): boolean {
  */
 export async function sendQuoteEmail(supabase: any, o: {
   quote: { id: string; file_name: string; note?: string | null; storage_path: string; first_sent_at?: string | null; follow_up_count?: number };
-  ticket: { id: string; title: string; location?: string | null; tag?: string | null };
+  ticket: Work;
   sentBy: { name: string; email?: string | null };
   followUp: boolean;
   pdf?: Buffer | null;
@@ -135,7 +155,8 @@ export async function sendQuoteEmail(supabase: any, o: {
   const pdf = o.pdf || await downloadQuote(supabase, o.quote.storage_path);
   if (!pdf) return { ok: false, error: "The quote PDF couldn't be read from storage" };
 
-  const replyTo = [replyAddress(o.ticket.id)];
+  // Replies to a ticket's own address are added to its history by email-inbound (tickets only).
+  const replyTo: string[] = o.ticket.kind === "ticket" ? [replyAddress(o.ticket.id)] : [];
   if (o.sentBy.email && o.sentBy.email.includes("@")) replyTo.unshift(o.sentBy.email.trim());
 
   const html = quoteEmailHtml({

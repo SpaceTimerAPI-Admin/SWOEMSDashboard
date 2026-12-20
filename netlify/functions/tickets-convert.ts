@@ -110,6 +110,13 @@ export const handler: Handler = async (event) => {
     if (oldNeed) await supabase.from("work_skill_ratings").upsert({ ...oldNeed, project_id: project.id }, { onConflict: "project_id" });
     else await queueSkillRating({ kind: "project", id: project.id });
 
+    // PO quotes move to the project (deleting the ticket would otherwise delete them and stop their follow-ups).
+    const { error: qErr } = await supabase.from("ticket_quotes")
+      .update({ ticket_id: null, project_id: project.id }).eq("ticket_id", ticket_id);
+    if (qErr && !/does not exist|schema cache/i.test(qErr.message || "")) {
+      return json({ ok: false, error: `Couldn't move this work order's quotes: ${qErr.message}` }, 500);
+    }
+
     // 9. Hard delete the ticket (cascades to ticket_comments and ticket_photos via FK)
     await supabase.from("ticket_photos").delete().eq("ticket_id", ticket_id);
     await supabase.from("ticket_comments").delete().eq("ticket_id", ticket_id);

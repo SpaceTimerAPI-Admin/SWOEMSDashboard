@@ -1,15 +1,17 @@
 -- Quotes attached to work orders, sent to leadership for PO approval.
---   ticket_quotes — one row per PDF quote attached to a work order
+--   ticket_quotes — one row per PDF quote attached to a work order (a ticket or a project)
 --   storage bucket ticket-quotes — the PDFs (PRIVATE; opened only through short-lived signed links)
 -- Approvals stay in email. The site only sends the quote, follows up every 2 weeks,
 -- and stops following up once someone ticks "PO response received".
+-- Closed work orders are not followed up, unless follow_up_after_close is ticked for that quote.
 -- Locked down like the other server-only tables: RLS on with no policies and no
 -- grants to anon/authenticated, so only server code (service role) can read or write it.
 -- Safe to run more than once.
 
 CREATE TABLE IF NOT EXISTS public.ticket_quotes (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  ticket_id         uuid NOT NULL REFERENCES public.tickets(id) ON DELETE CASCADE,
+  ticket_id         uuid REFERENCES public.tickets(id) ON DELETE CASCADE,
+  project_id        uuid REFERENCES public.projects(id) ON DELETE CASCADE,
   file_name         text NOT NULL,
   storage_path      text NOT NULL UNIQUE,
   file_size         integer,
@@ -24,10 +26,13 @@ CREATE TABLE IF NOT EXISTS public.ticket_quotes (
   follow_up_count   integer NOT NULL DEFAULT 0,
   last_error        text,
   po_received_at    timestamptz,
-  po_received_by    uuid REFERENCES public.employees(id) ON DELETE SET NULL
+  po_received_by    uuid REFERENCES public.employees(id) ON DELETE SET NULL,
+  follow_up_after_close boolean NOT NULL DEFAULT false,
+  CHECK ((ticket_id IS NULL) <> (project_id IS NULL))
 );
 
 CREATE INDEX IF NOT EXISTS ticket_quotes_ticket_idx ON public.ticket_quotes (ticket_id, created_at);
+CREATE INDEX IF NOT EXISTS ticket_quotes_project_idx ON public.ticket_quotes (project_id, created_at);
 CREATE INDEX IF NOT EXISTS ticket_quotes_follow_up_idx ON public.ticket_quotes (next_follow_up_at)
   WHERE po_received_at IS NULL;
 
