@@ -99,6 +99,8 @@ export async function emsEmails(supabase: any): Promise<string[]> {
 export async function sendEmail(opts: {
   to: string[]; cc?: string[]; subject: string; html: string;
   replyTo?: string | string[] | null; headers?: Record<string, string>;
+  /** Files to attach: content is base64. */
+  attachments?: { filename: string; content: string }[];
 }): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.RESEND_FROM_EMAIL;
@@ -119,6 +121,7 @@ export async function sendEmail(opts: {
         ...(cc.length ? { cc } : {}),
         ...(opts.replyTo && opts.replyTo.length ? { reply_to: opts.replyTo } : {}),
         ...(opts.headers && Object.keys(opts.headers).length ? { headers: opts.headers } : {}),
+        ...(opts.attachments && opts.attachments.length ? { attachments: opts.attachments } : {}),
       }),
     });
     if (!res.ok) { console.error("[email] Resend error:", res.status, (await res.text()).slice(0, 300)); return false; }

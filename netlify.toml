@@ -16,6 +16,10 @@
 [functions."email-inbound"]
   timeout = 26
 
+# Quotes on work orders: reads the PDF from storage and emails it to leadership
+[functions."ticket-quotes"]
+  timeout = 26
+
 [[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/:splat"
@@ -87,3 +91,9 @@
 # Function checks the ET time itself and skips outside that window.
 [functions."snow-reminder"]
   schedule = "0,30 0,1,20-23 * * *"
+
+# Scheduled: quote follow-ups — daily at 8 AM ET (13:00 UTC, EST). Re-sends any quote with
+# no PO response 2 weeks after it was last sent, until "PO response received" is ticked.
+[functions."quote-follow-up"]
+  schedule = "0 13 * * *"
+  timeout = 26

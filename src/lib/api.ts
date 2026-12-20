@@ -491,3 +491,34 @@ export async function updateTicketDue(ticket_id: string, due_date: string): Prom
 export async function adminSkills(body: Record<string, unknown>): Promise<ApiResult<any>> {
   return apiFetch("/api/admin-skills", { method: "POST", body });
 }
+
+// -------------------- Quotes (PO approval) --------------------
+
+export type TicketQuote = {
+  id: string; ticket_id: string; file_name: string; file_size: number | null; note: string | null;
+  created_at: string; uploaded_by_name: string | null;
+  sent_to: string[]; sent_cc_count: number;
+  first_sent_at: string | null; last_sent_at: string | null; next_follow_up_at: string | null;
+  follow_up_count: number; last_error: string | null;
+  po_received_at: string | null; po_received_by_name: string | null;
+  view_url: string | null;
+};
+
+export async function listTicketQuotes(ticket_id: string) {
+  return apiFetch<{ available: boolean; quotes: TicketQuote[]; approvers: { name: string }[]; missing_approvers: string[] }>(
+    `/api/ticket-quotes?ticket_id=${encodeURIComponent(ticket_id)}`);
+}
+
+export async function getQuoteUploadUrl(ticket_id: string, file_name: string, size: number) {
+  return apiFetch<{ upload_url: string; storage_path: string }>("/api/ticket-quotes", {
+    method: "POST", body: { action: "upload_url", ticket_id, file_name, size },
+  });
+}
+
+export async function sendTicketQuote(input: { ticket_id: string; storage_path: string; file_name: string; note?: string }) {
+  return apiFetch<{ quote: TicketQuote }>("/api/ticket-quotes", { method: "POST", body: { action: "send", ...input } });
+}
+
+export async function setQuotePoReceived(quote_id: string, received: boolean) {
+  return apiFetch<{ quote: TicketQuote }>("/api/ticket-quotes", { method: "POST", body: { action: "po_received", quote_id, received } });
+}

@@ -15,6 +15,7 @@ import {
 import { getProfile, getRole } from "../lib/auth";
 import BarcodeInput from "../components/BarcodeInput";
 import MapSpotEditor from "../components/MapSpotEditor";
+import QuotesCard from "../components/QuotesCard";
 
 type Ticket = any;
 
@@ -147,8 +148,8 @@ export default function TicketDetail() {
     } finally { setBusy(false); }
   }
 
-  async function load() {
-    setLoading(true);
+  async function load(quiet = false) {
+    if (!quiet) setLoading(true);
     setError(null);
     try {
       const res: any = await getTicket(ticketId);
@@ -542,6 +543,11 @@ export default function TicketDetail() {
               <div className="detail-label">Details</div>
               <div className="prewrap detail-value" style={{ marginTop: 4 }}>{ticket.details}</div>
             </div>
+          )}
+
+          {/* Quotes for PO approval (EMS + Admin) */}
+          {(getRole() === "ems" || getRole() === "admin") && ticket.id && (
+            <QuotesCard ticketId={ticket.id} isClosed={isClosed} onChanged={() => void load(true)} />
           )}
 
           {/* Always-visible inventory card — scan to attach items any time the ticket is open */}
