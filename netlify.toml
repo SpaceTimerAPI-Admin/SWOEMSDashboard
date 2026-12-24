@@ -12,6 +12,10 @@
 [functions."ticket-report"]
   timeout = 60
 
+# SWOEMS Wrapped: year-in-review stats for /wrapped (reads the whole year once, then caches)
+[functions."wrapped"]
+  timeout = 26
+
 # Email requests: Resend webhook — fetches the email, creates the ticket, sends emails
 [functions."email-inbound"]
   timeout = 26
