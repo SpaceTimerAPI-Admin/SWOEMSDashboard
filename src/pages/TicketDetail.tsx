@@ -16,6 +16,7 @@ import { getProfile, getRole } from "../lib/auth";
 import BarcodeInput from "../components/BarcodeInput";
 import MapSpotEditor from "../components/MapSpotEditor";
 import QuotesCard from "../components/QuotesCard";
+import { backTargetPath, goBack, isSameWorkOrderFlow, pathOnly, setLastWorkOrder, takePendingInventoryLink } from "../lib/navHistory";
 
 type Ticket = any;
 
@@ -30,6 +31,22 @@ export default function TicketDetail() {
   const nav = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const ticketId = id || "";
+
+  // Remember this work order so the list can highlight it when you go back.
+  useEffect(() => { if (ticketId) setLastWorkOrder("ticket", ticketId); }, [ticketId]);
+
+  // Back: return to the page you came from (the list keeps its page, filters
+  // and scroll spot), stepping past this work order's own detours such as
+  // adding an inventory item. Opened from a link with nothing to go back to:
+  // go to the work order list.
+  const isThisWorkOrder = (p: string) => isSameWorkOrderFlow(p, `/tickets/${ticketId}`);
+  function handleBack() {
+    goBack(nav, "/tickets", isThisWorkOrder, { fromWorkOrder: true });
+  }
+  // Name where Back goes: the work order list, Home, or just "Back".
+  const backTo = backTargetPath("/tickets", isThisWorkOrder);
+  const backLabel = backTo === null || pathOnly(backTo) === "/tickets" ? "Work Orders"
+    : pathOnly(backTo) === "/" ? "Home" : "Back";
 
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [loading, setLoading] = useState(true);
@@ -199,10 +216,13 @@ export default function TicketDetail() {
 
   // Auto-attach inventory item returned from /inventory/new
   useEffect(() => {
-    const linkedItem = searchParams.get("linked_item");
-    if (!linkedItem || !ticketId) return;
+    if (!ticketId) return;
+    const fromUrl = searchParams.get("linked_item");
+    // A new item can also arrive by stepping back from /inventory/new.
+    const linkedItem = fromUrl || takePendingInventoryLink(`/tickets/${ticketId}`);
+    if (!linkedItem) return;
     // Clear the param from the URL immediately so a refresh doesn't re-trigger
-    setSearchParams(prev => { const n = new URLSearchParams(prev); n.delete("linked_item"); return n; }, { replace: true });
+    if (fromUrl) setSearchParams(prev => { const n = new URLSearchParams(prev); n.delete("linked_item"); return n; }, { replace: true });
 
     const token = localStorage.getItem("md_session_token") || localStorage.getItem("swoems_token") || "";
     fetch("/api/inventory-event", {
@@ -376,10 +396,11 @@ export default function TicketDetail() {
 
   return (
     <div className="page fade-up">
-      <span className="back-link" style={{cursor:"pointer"}} onClick={()=>nav(-1)}>
-        
-        Work Orders
-      </span>
+      <button type="button" className="back-link" onClick={handleBack}
+        style={{ cursor: "pointer", background: "none", border: "none", padding: "4px 0", font: "inherit", fontSize: 13 }}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        {backLabel}
+      </button>
 
       {loading && <div className="muted">Loading…</div>}
       {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}

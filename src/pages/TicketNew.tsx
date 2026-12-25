@@ -64,7 +64,8 @@ export default function TicketNew() {
       if (!res?.ok) throw new Error(res?.error || "Failed to create work order");
       const data = res.data ?? res;
       const ticket = data?.ticket;
-      if (ticket?.id) nav(`/tickets/${ticket.id}`);
+      // Replace the form in history so Back from the new work order goes where you were before.
+      if (ticket?.id) nav(`/tickets/${ticket.id}`, { replace: true });
       else nav("/tickets");
     } catch (e: any) {
       setError(e?.message || "Failed to create");

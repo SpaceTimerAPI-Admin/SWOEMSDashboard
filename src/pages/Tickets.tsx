@@ -1,10 +1,22 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 import { listTickets, listProjects } from "../lib/api";
 import { getProfile, getRole } from "../lib/auth";
+import { getLastWorkOrder, setLastWorkOrder } from "../lib/navHistory";
 
 type WorkOrder = any;
 type SortOption = "last_updated" | "newest" | "oldest" | "due_soon" | "due_late" | "overdue_first";
+const SORT_OPTIONS: SortOption[] = ["last_updated", "newest", "oldest", "due_soon", "due_late", "overdue_first"];
+
+// Last list loaded, kept while the app is open so coming back from a work
+// order shows the list straight away (and can scroll back to the same spot)
+// while a fresh copy loads quietly.
+// Kept per signed-in account, so a different sign-in never sees it.
+let listCacheStore: { owner: string; items: WorkOrder[] } | null = null;
+function cacheOwner(): string { return String(getProfile()?.id ?? ""); }
+function getListCache(): WorkOrder[] | null {
+  return listCacheStore && listCacheStore.owner === cacheOwner() ? listCacheStore.items : null;
+}
 
 function isClosed(t: WorkOrder): boolean {
   return ["closed", "done"].includes((t?.status || "").toLowerCase()) || !!t?.closed_at;
@@ -84,25 +96,68 @@ async function exportToExcel(openAll: WorkOrder[]) {
 }
 
 export default function Tickets() {
-  const [items, setItems] = useState<WorkOrder[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<WorkOrder[]>(() => getListCache() || []);
+  const [loading, setLoading] = useState(() => !getListCache());
   const [error, setError] = useState<string | null>(null);
-  const [myOnly, setMyOnly] = useState(false);
-  const [filterTag, setFilterTag]         = useState("");
-  const [filterStatus, setFilterStatus]   = useState<"all" | "open" | "closed">("all");
-  const [filterType, setFilterType]       = useState<"all" | "ticket" | "project">("all");
-  const [filterOverdue, setFilterOverdue] = useState(false);
-  const [showFilters, setShowFilters]     = useState(false);
-  const [sortBy, setSortBy] = useState<SortOption>(() => {
-    return (localStorage.getItem("swoems_sort_pref") as SortOption) || "last_updated";
-  });
+
+  // The list's page, filters and sort live in the address (?p=2&tag=Sound…),
+  // so going back to the list from a work order lands on the same view.
+  // Changes replace the current history entry, so Back still leaves the list.
+  const [params, setParams] = useSearchParams();
+  const myOnly        = params.get("mine") === "1";
+  const filterTag     = params.get("tag") || "";
+  const statusParam   = params.get("status");
+  const filterStatus: "all" | "open" | "closed" = statusParam === "open" || statusParam === "closed" ? statusParam : "all";
+  const typeParam     = params.get("type");
+  const filterType: "all" | "ticket" | "project" = typeParam === "ticket" || typeParam === "project" ? typeParam : "all";
+  const filterOverdue = params.get("overdue") === "1";
+  const showFilters   = params.get("filters") === "1";
+  const sortParam     = params.get("sort") as SortOption | null;
+  const storedSort    = localStorage.getItem("swoems_sort_pref") as SortOption | null;
+  const sortBy: SortOption = sortParam && SORT_OPTIONS.includes(sortParam) ? sortParam
+    : storedSort && SORT_OPTIONS.includes(storedSort) ? storedSort : "last_updated";
+  const openPageParam   = Math.max(1, parseInt(params.get("p") || "1", 10) || 1);
+  const closedPageParam = Math.max(1, parseInt(params.get("cp") || "1", 10) || 1);
+
+  /** Update list settings in the address. Filter changes go back to page 1. */
+  function updateParams(changes: Record<string, string | null>, resetPages = true) {
+    setParams(prev => {
+      const next = new URLSearchParams(prev);
+      for (const [k, v] of Object.entries(changes)) {
+        if (v === null || v === "") next.delete(k); else next.set(k, v);
+      }
+      if (resetPages) { next.delete("p"); next.delete("cp"); }
+      return next;
+    }, { replace: true });
+  }
+  const setMyOnly        = (v: boolean) => updateParams({ mine: v ? "1" : null });
+  const setFilterTag     = (v: string) => updateParams({ tag: v || null });
+  const setFilterStatus  = (v: "all" | "open" | "closed") => updateParams({ status: v === "all" ? null : v });
+  const setFilterOverdue = (v: boolean) => updateParams({ overdue: v ? "1" : null });
+  const setShowFilters   = (f: (v: boolean) => boolean) => updateParams({ filters: f(showFilters) ? "1" : null }, false);
+  const setSortBy        = (v: SortOption) => updateParams({ sort: v });
+  const setOpenPage      = (n: number) => updateParams({ p: n > 1 ? String(n) : null }, false);
+  const setClosedPage    = (n: number) => updateParams({ cp: n > 1 ? String(n) : null }, false);
+
   const [exporting, setExporting]         = useState(false);
   const profile = getProfile();
   const role = getRole();
   const isShowTech = role === "show_tech";
 
+  // Coming back from a work order: briefly highlight the one just viewed.
+  const location = useLocation();
+  const navType = useNavigationType();
+  const [highlightKey] = useState<string | null>(() =>
+    navType === "POP" || (location.state as any)?.fromWorkOrder ? getLastWorkOrder() : null
+  );
+  const [highlightOn, setHighlightOn] = useState(!!highlightKey);
+  const highlightRef = useRef<HTMLAnchorElement | null>(null);
+
   async function load() {
-    setLoading(true); setError(null);
+    // With a list already showing, refresh it quietly instead of flashing "Loading…".
+    const hadCache = !!getListCache();
+    if (!hadCache) setLoading(true);
+    setError(null);
     try {
       const [tr, pr] = await Promise.all([
         listTickets({ includeClosed: true }) as any,
@@ -112,9 +167,10 @@ export default function Tickets() {
       const tickets = (tr?.tickets || tr?.data?.tickets || []).map((t: any) => ({ ...t, _type: "ticket" }));
       const projects = (pr?.ok ? (pr?.projects || pr?.data?.projects || []) : []).map((p: any) => ({ ...p, _type: "project" }));
       const merged = [...tickets, ...projects].sort((a, b) => parseDate(a.sla_due_at) - parseDate(b.sla_due_at));
+      listCacheStore = { owner: cacheOwner(), items: merged };
       setItems(merged);
     } catch (e: any) {
-      setError(e?.message || "Failed to load");
+      if (!hadCache) setError(e?.message || "Failed to load");
     } finally { setLoading(false); }
   }
 
@@ -154,9 +210,25 @@ export default function Tickets() {
   }, [items, myOnly, profile?.id, filterTag, filterType, filterOverdue, filterStatus, sortBy]);
 
   const perPage = 10;
-  const [openPage, setOpenPage] = useState(1);
-  const [closedPage, setClosedPage] = useState(1);
-  useEffect(() => { setOpenPage(1); setClosedPage(1); }, [items.length, myOnly]);
+  const openTotal   = Math.max(1, Math.ceil(openAll.length / perPage));
+  const closedTotal = Math.max(1, Math.ceil(closedAll.length / perPage));
+  // If the list got shorter since the page was saved, show its last page.
+  const openPage   = Math.min(openPageParam, openTotal);
+  const closedPage = Math.min(closedPageParam, closedTotal);
+
+  // Highlight the work order just viewed, and bring it into view if the saved
+  // scroll spot didn't (for example after opening it from a link).
+  useEffect(() => {
+    if (!highlightKey || loading) return;
+    const t1 = window.setTimeout(() => {
+      const el = highlightRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight) el.scrollIntoView({ block: "center" });
+    }, 350);
+    const t2 = window.setTimeout(() => setHighlightOn(false), 2600);
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2); };
+  }, [highlightKey, loading]);
 
   const openItems   = openAll.slice((openPage - 1) * perPage, openPage * perPage);
   const closedItems = closedAll.slice((closedPage - 1) * perPage, closedPage * perPage);
@@ -180,8 +252,11 @@ export default function Tickets() {
     const submitter = t?.created_by_name || "";
     const isProject = t._type === "project";
     const href = isProject ? `/projects/${t.id}` : `/tickets/${t.id}`;
+    const isHighlighted = highlightOn && highlightKey === `${t._type}-${t.id}`;
     return (
-      <Link key={t.id} className="item-card" to={href}
+      <Link key={t.id} className={"item-card" + (isHighlighted ? " just-viewed" : "")} to={href}
+        ref={highlightKey === `${t._type}-${t.id}` ? highlightRef : undefined}
+        onClick={() => setLastWorkOrder(isProject ? "project" : "ticket", t.id)}
         style={isAssignedToMe ? { borderLeft: "3px solid rgba(92,107,255,0.5)" } : undefined}>
         <div className="item-top">
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -365,7 +440,7 @@ export default function Tickets() {
           </div>
 
           {activeFilters > 0 && (
-            <button onClick={() => { setFilterTag(""); setFilterStatus("all"); setFilterType("all"); setFilterOverdue(false); }}
+            <button onClick={() => updateParams({ tag: null, status: null, type: null, overdue: null })}
               style={{ marginTop: 12, fontSize: 12, color: "var(--muted)", background: "none", border: "none", cursor: "pointer", padding: 0, textDecoration: "underline" }}>
               Clear all filters
             </button>
@@ -398,7 +473,7 @@ export default function Tickets() {
           {openItems.length === 0
             ? <div className="muted">{myOnly ? "No work orders assigned to you." : "No open work orders."}</div>
             : <div className="cards">{openItems.map(t => <WorkOrderCard key={`${t._type}-${t.id}`} t={t} />)}</div>}
-          <Pagination total={Math.max(1, Math.ceil(openAll.length / perPage))} page={openPage} setPage={setOpenPage} />
+          <Pagination total={openTotal} page={openPage} setPage={setOpenPage} />
 
           <div className="section-head" style={{ marginTop: 18 }}>
             <h2 className="section-title">Closed / Past</h2>
@@ -407,7 +482,7 @@ export default function Tickets() {
           {closedItems.length === 0
             ? <div className="muted">No closed work orders.</div>
             : <div className="cards">{closedItems.map(t => <WorkOrderCard key={`${t._type}-${t.id}`} t={t} />)}</div>}
-          <Pagination total={Math.max(1, Math.ceil(closedAll.length / perPage))} page={closedPage} setPage={setClosedPage} />
+          <Pagination total={closedTotal} page={closedPage} setPage={setClosedPage} />
         </>
       )}
     </div>

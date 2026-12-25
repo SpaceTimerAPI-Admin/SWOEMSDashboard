@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import BarcodeInput from "../components/BarcodeInput";
+import { currentIdx, pathAt, pathOnly, setPendingInventoryLink } from "../lib/navHistory";
 
 const CATEGORIES = ["Lighting", "Sound", "Video", "Rides", "Atmos", "Other"];
 
@@ -94,6 +95,9 @@ export default function InventoryNew() {
   const [searchParams] = useSearchParams();
   const fromTicket = searchParams.get("from") || null; // e.g. "/tickets/abc123"
   const prefillSerial = searchParams.get("serial") || "";
+  // True when the page just before this one is the work order we came from,
+  // so we can step back to it instead of stacking a second copy of it.
+  const cameFromTicketEntry = !!fromTicket && currentIdx() > 0 && pathOnly(pathAt(currentIdx() - 1) || "") === fromTicket;
 
   const [name, setName]             = useState("");
   const [serial, setSerial]         = useState(prefillSerial);
@@ -129,8 +133,15 @@ export default function InventoryNew() {
       if (!res.ok) throw new Error(res.error || "Failed to create");
       const newItemId = res.item?.id;
       if (fromTicket && newItemId) {
-        // Return to the originating work order with the new item ID so it can be auto-attached
-        nav(`${fromTicket}?linked_item=${newItemId}`);
+        // Return to the originating work order with the new item ID so it can be auto-attached.
+        // Step back to it when it's the page before this one, so its Back
+        // button and the phone's back gesture still lead to the list.
+        if (cameFromTicketEntry) {
+          setPendingInventoryLink(fromTicket, String(newItemId));
+          nav(-1);
+        } else {
+          nav(`${fromTicket}?linked_item=${newItemId}`, { replace: true });
+        }
       } else {
         nav(`/inventory/${newItemId}`);
       }
@@ -143,7 +154,10 @@ export default function InventoryNew() {
 
   return (
     <div className="page fade-up">
-      <div className="back-link" style={{ cursor: "pointer" }} onClick={() => nav(fromTicket || -1 as any)}>{backLabel}</div>
+      <div className="back-link" style={{ cursor: "pointer" }} onClick={() => {
+        if (!fromTicket || cameFromTicketEntry) nav(-1);
+        else nav(fromTicket, { replace: true });
+      }}>{backLabel}</div>
       <div className="page-title">Add Inventory Item</div>
       {fromTicket ? (
         <div className="page-subtitle" style={{ color: "#818cf8" }}>

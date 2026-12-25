@@ -13,6 +13,7 @@ import {
 } from "../lib/api";
 import { getProfile, getRole } from "../lib/auth";
 import QuotesCard from "../components/QuotesCard";
+import { backTargetPath, goBack, isSameWorkOrderFlow, pathOnly, setLastWorkOrder } from "../lib/navHistory";
 
 type Project = any;
 
@@ -26,6 +27,22 @@ export default function ProjectDetail() {
   const { id } = useParams();
   const nav = useNavigate();
   const projectId = id || "";
+
+  // Remember this work order so the list can highlight it when you go back.
+  useEffect(() => { if (projectId) setLastWorkOrder("project", projectId); }, [projectId]);
+
+  // Back: return to the page you came from (the list keeps its page, filters
+  // and scroll spot), stepping past this work order's own detours such as
+  // adding an inventory item. Opened from a link with nothing to go back to:
+  // go to the work order list.
+  const isThisWorkOrder = (p: string) => isSameWorkOrderFlow(p, `/projects/${projectId}`);
+  function handleBack() {
+    goBack(nav, "/tickets", isThisWorkOrder, { fromWorkOrder: true });
+  }
+  // Name where Back goes: the work order list, Home, or just "Back".
+  const backTo = backTargetPath("/tickets", isThisWorkOrder);
+  const backLabel = backTo === null || pathOnly(backTo) === "/tickets" ? "Work Orders"
+    : pathOnly(backTo) === "/" ? "Home" : "Back";
 
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
@@ -219,10 +236,11 @@ export default function ProjectDetail() {
 
   return (
     <div className="page fade-up">
-      <span className="back-link" style={{cursor:"pointer"}} onClick={()=>nav(-1)}>
+      <button type="button" className="back-link" onClick={handleBack}
+        style={{ cursor: "pointer", background: "none", border: "none", padding: "4px 0", font: "inherit", fontSize: 13 }}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-        Projects
-      </span>
+        {backLabel}
+      </button>
 
       {loading && <div className="muted">Loading…</div>}
       {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}

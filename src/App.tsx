@@ -44,6 +44,7 @@ import BottomNav from "./components/BottomNav";
 import ShowTechNav from "./components/ShowTechNav";
 import ShiftGate from "./components/ShiftGate";
 import AskElijah from "./components/AskElijah";
+import ScrollManager from "./components/ScrollManager";
 import { isAuthed, clearToken, clearProfile, getRole } from "./lib/auth";
 
 const PUBLIC_PATHS = ["/login", "/enroll", "/reset-pin", "/work-order", "/dashboard"];
@@ -122,6 +123,7 @@ export default function App() {
 
   return (
     <>
+      <ScrollManager />
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/enroll" element={<Enroll />} />

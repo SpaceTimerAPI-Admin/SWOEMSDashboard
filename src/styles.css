@@ -129,6 +129,17 @@ img { display: block; max-width: 100%; }
 
 .item-card:active { transform: translateY(0); }
 
+/* The work order you just came back from */
+.item-card.just-viewed {
+  box-shadow: 0 0 0 2px var(--primary2, #7DD4F8);
+  animation: just-viewed-pulse 1.3s ease-out 2;
+}
+@keyframes just-viewed-pulse {
+  0%   { box-shadow: 0 0 0 2px var(--primary2, #7DD4F8), 0 0 0 0 rgba(125,212,248,0.45); }
+  100% { box-shadow: 0 0 0 2px var(--primary2, #7DD4F8), 0 0 0 10px rgba(125,212,248,0); }
+}
+@media (prefers-reduced-motion: reduce) { .item-card.just-viewed { animation: none; } }
+
 /* Item Card Internals */
 .item-top {
   display: flex;
