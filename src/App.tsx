@@ -11,6 +11,8 @@ import AdminQR from "./pages/AdminQR";
 import AdminSkills from "./pages/AdminSkills";
 import AdminPlaces from "./pages/AdminPlaces";
 import AdminElijah from "./pages/AdminElijah";
+import AdminWeeklySchedule from "./pages/AdminWeeklySchedule";
+import WhoIsOn from "./pages/WhoIsOn";
 import ShowTechRegister from "./pages/ShowTechRegister";
 import Tickets from "./pages/Tickets";
 import TicketNew from "./pages/TicketNew";
@@ -137,6 +139,7 @@ export default function App() {
         <Route path="/admin/skills" element={<RequireAdmin><AdminSkills /></RequireAdmin>} />
         <Route path="/admin/places" element={<RequireAdmin><AdminPlaces /></RequireAdmin>} />
         <Route path="/admin/elijah" element={<RequireAdmin><AdminElijah /></RequireAdmin>} />
+        <Route path="/admin/schedule" element={<RequireAdmin><AdminWeeklySchedule /></RequireAdmin>} />
         <Route path="/admin/report" element={<RequireAdmin><TicketReport /></RequireAdmin>} />
         <Route path="/register/:code" element={<ShowTechRegister />} />
         <Route path="/work-order" element={<PublicWorkOrder />} />
@@ -172,6 +175,8 @@ export default function App() {
         <Route path="/todays-tasks" element={<RequireAuth><TodaysTasks /></RequireAuth>} />
         <Route path="/start-shift" element={<RequireAuth><StartShift /></RequireAuth>} />
         <Route path="/wrapped" element={<RequireAuth><Wrapped /></RequireAuth>} />
+        {/* Who's on shift, from the weekly schedule PDF (admins upload it at /admin/schedule) */}
+        <Route path="/schedule" element={<RequireAuth><WhoIsOn /></RequireAuth>} />
         {/* Old fountain link (still in earlier GroupMe messages) goes to the merged page */}
         <Route path="/fountain-ack" element={<Navigate to="/daily-signoffs" replace />} />
 

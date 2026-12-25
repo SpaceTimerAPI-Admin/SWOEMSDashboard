@@ -9,6 +9,10 @@
 [functions."schedule-upload"]
   timeout = 90
 
+# Weekly schedule PDF (admin upload): reads the PDF with pdf.js and saves the week
+[functions."schedule-pdf"]
+  timeout = 26
+
 [functions."ticket-report"]
   timeout = 60
 

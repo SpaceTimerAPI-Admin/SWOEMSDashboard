@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { skippedShiftToday } from "./StartShift";
 import ParkHours from "../components/ParkHours";
+import OnShiftCard from "../components/OnShiftCard";
 import { listTickets, listProjects, getTodayBeo, getDocsUrl } from "../lib/api";
 import { getProfile, getRole, getToken } from "../lib/auth";
 
@@ -268,6 +269,8 @@ export default function Home() {
         <ParkHours />
       </div>
 
+      <OnShiftCard />
+
       {/* Today's Events Alert */}
       {todayEvents.length > 0 && (
         <Link to="/events" style={{ textDecoration: "none", display: "block", marginBottom: 16 }}>
@@ -364,6 +367,7 @@ export default function Home() {
           accent="rgba(255,182,39,0.16)" />
         <Tile to="/tickets/new"  icon="🔧" title="New Work Order"  desc="Log a new work order"              accent="rgba(92,107,255,0.18)" />
         <Tile to="/tickets"      icon="📋" title="Work Orders"     desc="View & manage all work orders"      accent="rgba(46,232,160,0.12)" />
+        <Tile to="/schedule"     icon="🗓️" title="Schedule"        desc="Who's on shift today"              accent="rgba(0,163,224,0.15)" />
         <Tile to="/events"       icon="🎪" title="Events"          desc="BEO calendar & setup tracking"      accent="rgba(255,84,84,0.13)" />
         <Tile to="/shift-log"    icon="📓" title="Shift Log"       desc="Log notes throughout your shift"    accent="rgba(168,144,255,0.15)" />
         <Tile to="/eod"          icon="📝" title="EOD Report"      desc="Generate & email today's recap"     accent="rgba(255,84,84,0.12)" />
