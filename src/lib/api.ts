@@ -355,6 +355,16 @@ export async function uploadBeoPhoto(payload: { beo_id: string; image_base64: st
   return apiFetch("/api/beo-photo-upload", { method: "POST", body: payload });
 }
 
+// Dashboard ticket reminder: own open tickets past 24 hours that haven't been reminded yet.
+export async function getTicketReminders(): Promise<ApiResult<{ tickets: any[] }>> {
+  return apiFetch("/api/ticket-reminders");
+}
+
+// Mark tickets as reminded, so the pop-up never shows them to this person again.
+export async function markTicketRemindersShown(ids: string[]): Promise<ApiResult<{ marked: number }>> {
+  return apiFetch("/api/ticket-reminders", { method: "POST", body: { ids } });
+}
+
 export async function getTodayBeo(): Promise<ApiResult<{ today: string; events: any[] }>> {
   return apiFetch("/api/beo-today", { method: "POST", body: {} });
 }

@@ -3,11 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { skippedShiftToday } from "./StartShift";
 import ParkHours from "../components/ParkHours";
 import OnShiftCard from "../components/OnShiftCard";
-import { listTickets, listProjects, getTodayBeo, getDocsUrl } from "../lib/api";
+import { listTickets, listProjects, getTodayBeo, getDocsUrl, getTicketReminders, markTicketRemindersShown } from "../lib/api";
 import { getProfile, getRole, getToken } from "../lib/auth";
 import { cachedSpeakerAccess, checkSpeakerAccess } from "../lib/speakersApi";
-
-const DISMISSED_KEY = "swoems_dismissed_ticket_reminders";
 
 type TileProps = {
   to: string;
@@ -58,24 +56,6 @@ function DocsButton() {
   );
 }
 
-function getDismissedIds(): Set<string> {
-  try {
-    const raw = localStorage.getItem(DISMISSED_KEY);
-    if (!raw) return new Set();
-    return new Set(JSON.parse(raw));
-  } catch {
-    return new Set();
-  }
-}
-
-function dismissTicket(id: string) {
-  try {
-    const dismissed = getDismissedIds();
-    dismissed.add(id);
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed]));
-  } catch {}
-}
-
 export default function Home() {
   const profile = getProfile();
   const navigate = useNavigate();
@@ -106,6 +86,34 @@ export default function Home() {
   // Today's BEO events
   const [todayEvents, setTodayEvents] = useState<any[]>([]);
 
+  // Ticket reminder: the server returns this person's own tickets that have been open
+  // more than 24 hours (from when they were created) and that they haven't been reminded
+  // about yet. Each ticket is reminded once, ever (remembered on the server, per person).
+  useEffect(() => {
+    if (!profile?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const r: any = await getTicketReminders();
+        const list: any[] = r?.ok ? r?.data?.tickets || r?.tickets || [] : [];
+        if (!cancelled && list.length > 0) setReminderTickets(list);
+      } catch { /* the dashboard still works without it */ }
+    })();
+    return () => { cancelled = true; };
+  }, [profile?.id]);
+
+  // Once the pop-up has been on screen for a moment, count it as the one reminder for
+  // those tickets. (Waiting a moment means a quick redirect to Start shift doesn't use
+  // up the reminder before anyone saw it.)
+  const reminderKey = reminderTickets.map(t => String(t.id)).join(",");
+  useEffect(() => {
+    if (!reminderKey) return;
+    const timer = window.setTimeout(() => {
+      void markTicketRemindersShown(reminderKey.split(","));
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [reminderKey]);
+
   useEffect(() => {
     if (!profile?.id) return;
     async function loadAll() {
@@ -127,19 +135,6 @@ export default function Home() {
         ].sort((a, b) => parseDate(b.created_at) - parseDate(a.created_at));
         setAssigned(all);
 
-        // Ticket reminder: user's own open tickets from last 48 hours
-        const cutoff = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
-        const myRecentOpen = allTickets.filter((t: any) =>
-          (t.created_by === profile!.id || t.reporter_id === profile!.id) &&
-          !isClosed(t) &&
-          t.created_at >= cutoff
-        );
-        const currentDismissed = getDismissedIds();
-        const newReminders = myRecentOpen.filter((t: any) => !currentDismissed.has(String(t.id)));
-        if (newReminders.length > 0) {
-          setReminderTickets(newReminders);
-        }
-
         // Today's events
         if (br?.ok) {
           setTodayEvents((br.data ?? br).events || []);
@@ -152,7 +147,7 @@ export default function Home() {
   }, [profile?.id]);
 
   function handleDismissTicket(id: string) {
-    dismissTicket(id);
+    void markTicketRemindersShown([id]);
     setReminderTickets(prev => prev.filter(t => String(t.id) !== id));
   }
 
@@ -186,8 +181,8 @@ export default function Home() {
                 Did you forget to close these?
               </div>
               <div style={{ fontSize: 12, color: "rgba(255,210,120,0.8)", lineHeight: 1.4 }}>
-                You have {reminderTickets.length} open ticket{reminderTickets.length > 1 ? "s" : ""} from your last 48 hours.
-                Dismiss each one once you've confirmed its status.
+                You have {reminderTickets.length} ticket{reminderTickets.length > 1 ? "s" : ""} still open after more than 24 hours.
+                This is a one-time reminder, so you won't see {reminderTickets.length > 1 ? "these" : "it"} here again.
               </div>
             </div>
 
@@ -218,6 +213,7 @@ export default function Home() {
                   <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                     <Link
                       to={`/tickets/${t.id}`}
+                      onClick={() => { void markTicketRemindersShown([String(t.id)]); }}
                       style={{
                         fontSize: 11, padding: "5px 10px", borderRadius: 8,
                         background: "rgba(92,107,255,0.15)", color: "#B0B8FF",
