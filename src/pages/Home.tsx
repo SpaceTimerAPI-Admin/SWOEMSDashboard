@@ -5,6 +5,7 @@ import ParkHours from "../components/ParkHours";
 import OnShiftCard from "../components/OnShiftCard";
 import { listTickets, listProjects, getTodayBeo, getDocsUrl } from "../lib/api";
 import { getProfile, getRole, getToken } from "../lib/auth";
+import { cachedSpeakerAccess, checkSpeakerAccess } from "../lib/speakersApi";
 
 const DISMISSED_KEY = "swoems_dismissed_ticket_reminders";
 
@@ -79,6 +80,9 @@ export default function Home() {
   const profile = getProfile();
   const navigate = useNavigate();
   const [myTasks, setMyTasks] = useState<{ total: number; done: number; onShift: boolean } | null>(null);
+  // Speaker Project tile: only for its members (only Anthony for now). The server checks too.
+  const [speakerAccess, setSpeakerAccess] = useState(cachedSpeakerAccess());
+  useEffect(() => { void checkSpeakerAccess().then(setSpeakerAccess); }, []);
 
   // First visit of the day: start a shift (unless they said they're not working today).
   useEffect(() => {
@@ -375,6 +379,9 @@ export default function Home() {
         <Tile to="/christmas"    icon="🎄" title="Christmas"       desc="Holiday lights & decor tickets"     accent="rgba(46,232,160,0.15)" />
         <Tile to="/wrapped"      icon="🎁" title="2026 Wrapped"    desc="Your year in work orders & GroupMe" accent="rgba(255,79,216,0.16)" />
         <Tile to="/daily-signoffs" icon="✅" title="Daily Sign Offs" desc="Lake fountains & Snow Moments"      accent="rgba(92,107,255,0.18)" />
+        {speakerAccess && (
+          <Tile to="/speakers" icon="🔊" title="Speaker Project" desc="Private · pin speakers & amps" accent="rgba(245,158,11,0.16)" />
+        )}
         {getRole() === "admin" && (
           <Tile to="/admin" icon="🛡️" title="Admin" desc="User management & settings" accent="rgba(255,182,39,0.15)" />
         )}

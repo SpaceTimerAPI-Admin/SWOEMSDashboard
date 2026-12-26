@@ -42,6 +42,8 @@ import Inventory from "./pages/Inventory";
 import InventoryNew from "./pages/InventoryNew";
 import InventoryDetail from "./pages/InventoryDetail";
 import Wrapped from "./pages/Wrapped";
+import Speakers from "./pages/Speakers";
+import SpeakerPinDetail from "./pages/SpeakerPinDetail";
 import BottomNav from "./components/BottomNav";
 import ShowTechNav from "./components/ShowTechNav";
 import ShiftGate from "./components/ShiftGate";
@@ -175,6 +177,9 @@ export default function App() {
         <Route path="/todays-tasks" element={<RequireAuth><TodaysTasks /></RequireAuth>} />
         <Route path="/start-shift" element={<RequireAuth><StartShift /></RequireAuth>} />
         <Route path="/wrapped" element={<RequireAuth><Wrapped /></RequireAuth>} />
+        {/* Speaker Project: private (server allows only speaker_project_members) */}
+        <Route path="/speakers" element={<RequireAuth><Speakers /></RequireAuth>} />
+        <Route path="/speakers/:kind/:id" element={<RequireAuth><SpeakerPinDetail /></RequireAuth>} />
         {/* Who's on shift, from the weekly schedule PDF (admins upload it at /admin/schedule) */}
         <Route path="/schedule" element={<RequireAuth><WhoIsOn /></RequireAuth>} />
         {/* Old fountain link (still in earlier GroupMe messages) goes to the merged page */}

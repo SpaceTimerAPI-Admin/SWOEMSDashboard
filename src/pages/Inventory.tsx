@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import BarcodeInput from "../components/BarcodeInput";
+import SpeakerInventorySection from "../components/SpeakerInventorySection";
 
 const CATEGORIES = ["Lighting", "Sound", "Video", "Rides", "Atmos", "Other"];
 const STATUSES = [
@@ -101,6 +102,9 @@ export default function Inventory() {
           <Link to="/inventory/import" className="btn small">Import</Link>
         </div>
       </div>
+
+      {/* Speaker Project pins (members only; the server refuses everyone else) */}
+      <SpeakerInventorySection search={search} />
 
       {/* Scan to find — prominent at the top */}
       <div style={{ marginBottom: 14, background: "rgba(129,140,248,0.08)", border: "1px solid rgba(129,140,248,0.2)", borderRadius: 12, padding: "12px 14px" }}>
