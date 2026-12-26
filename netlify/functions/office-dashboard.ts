@@ -3,13 +3,15 @@
  * Public endpoint — no auth required.
  * Aggregates everything for the office display: stats, today's events, who is on
  * shift with their task progress, open Christmas tickets (phone GPS) and open EMS work
- * orders (AI-placed park spots) for the park map, and work orders completed today.
+ * orders (AI-placed park spots) for the park map, work orders completed today, and today's
+ * shifts from the uploaded weekly schedule PDF.
  */
 import type { Handler } from "@netlify/functions";
 import { supabaseAdmin } from "./_supabase";
 import { json } from "./_shared";
 import { loadTasks } from "./_shift-tasks";
 import { queueUnplacedTickets } from "./_map-place";
+import { loadScheduleDay } from "./_schedule-read";
 
 const TZ = "America/New_York";
 
@@ -199,6 +201,25 @@ export const handler: Handler = async (event) => {
       console.error("[office-dashboard] EMS map:", e?.message);
     }
 
+    // Today's shifts from the uploaded weekly schedule PDF — public view: name, times and position only.
+    // Includes shifts from last night that run past midnight. Kept separate so the dashboard still
+    // works if the schedule tables aren't there.
+    let scheduleToday: any = null;
+    try {
+      const day = await loadScheduleDay(supabase, today);
+      const pub = (r: any) => ({
+        name: r.person_name, start_at: r.start_at, end_at: r.end_at,
+        start_label: r.start_label, end_label: r.end_label, role: r.role, work_date: r.work_date,
+      });
+      scheduleToday = {
+        has_schedule: !!day.upload,
+        shifts: [...day.overnight, ...day.shifts].filter((r: any) => !r.is_unassigned).map(pub),
+        open_shifts: day.shifts.filter((r: any) => r.is_unassigned).length,
+      };
+    } catch (e: any) {
+      console.error("[office-dashboard] schedule:", e?.message);
+    }
+
     const beoEvents = (beoRes.data || []).map((ev: any) => {
       const actions = ev.beo_actions || [];
       const setup  = actions.find((a: any) => a.action_type === "setup");
@@ -228,6 +249,7 @@ export const handler: Handler = async (event) => {
       closed_today: closedToday,
       beo_events: beoEvents,
       on_shift: onShift,
+      schedule_today: scheduleToday,
       xmas_open: xmasOpen,
       ems_map: emsMap,
       ems_unplaced: emsUnplaced,

@@ -138,6 +138,59 @@ function TicketModal({ ticket, onClose, isClosed }: { ticket: any; onClose: () =
   );
 }
 
+// ── Scheduled today (from the weekly schedule PDF uploaded in Admin > Schedule) ──
+function ScheduledToday({ sched }: { sched: any }) {
+  const nowMs = Date.now();
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
+  const shifts: any[] = sched?.shifts || [];
+  const state = (r: any) => {
+    const st = Date.parse(r.start_at), en = Date.parse(r.end_at);
+    return nowMs >= en ? "done" : nowMs >= st ? "now" : "later";
+  };
+  const rank = { now: 0, later: 1, done: 2 } as Record<string, number>;
+  const rows = shifts
+    .map(r => ({ ...r, st: state(r) }))
+    .filter(r => !(r.work_date !== today && r.st === "done")) // last night's shift that already ended
+    .sort((a, b) => rank[a.st] - rank[b.st] || a.start_at.localeCompare(b.start_at) || a.name.localeCompare(b.name));
+  const people = new Set(rows.filter(r => r.work_date === today).map(r => r.name)).size;
+  const onNow = rows.filter(r => r.st === "now").length;
+  return (
+    <>
+      <div style={{ padding: "8px 14px 6px", borderBottom: "1px solid rgba(56,189,248,0.15)", flexShrink: 0, display: "flex", alignItems: "center", gap: 7, background: "rgba(56,189,248,0.05)" }}>
+        <span style={{ fontSize: 14 }}>🗓️</span>
+        <span style={{ fontSize: 12, fontWeight: 700, color: "#bae6fd" }}>Scheduled Today</span>
+        <span style={{ fontSize: 10, color: "#4b5563", marginLeft: "auto" }}>
+          {sched?.has_schedule ? `${people} scheduled · ${onNow} on now` : ""}
+        </span>
+      </div>
+      <div style={{ flexShrink: 0, maxHeight: "36%", overflowY: "auto", padding: "6px 12px", borderBottom: "1px solid rgba(251,191,36,0.1)", display: "flex", flexDirection: "column", gap: 4 }}>
+        {!sched ? (
+          <div style={{ fontSize: 12, color: "#4b5563", padding: "6px 0" }}>Schedule unavailable</div>
+        ) : !sched.has_schedule && rows.length === 0 ? (
+          <div style={{ fontSize: 12, color: "#4b5563", padding: "6px 0" }}>No schedule uploaded for today</div>
+        ) : rows.length === 0 ? (
+          <div style={{ fontSize: 12, color: "#4b5563", padding: "6px 0" }}>Nobody is scheduled today</div>
+        ) : rows.map((r, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 8px", borderRadius: 7, background: r.st === "now" ? "rgba(52,211,153,0.08)" : "rgba(255,255,255,0.03)", border: `1px solid ${r.st === "now" ? "rgba(52,211,153,0.22)" : "rgba(255,255,255,0.05)"}`, opacity: r.st === "done" ? 0.45 : 1 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: r.st === "now" ? "#34d399" : r.st === "later" ? "#60a5fa" : "#4b5563" }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#f3f4f6", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.name}</div>
+              {r.role && <div style={{ fontSize: 10, color: "#6b7280", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.role}</div>}
+            </div>
+            <div style={{ textAlign: "right", flexShrink: 0 }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: r.st === "now" ? "#6ee7b7" : "#d1d5db", whiteSpace: "nowrap" }}>{r.start_label} – {r.end_label}</div>
+              <div style={{ fontSize: 9, color: "#6b7280" }}>{r.st === "now" ? (r.work_date !== today ? "On now · since last night" : "On now") : r.st === "later" ? "Later" : "Done"}</div>
+            </div>
+          </div>
+        ))}
+        {sched?.open_shifts > 0 && (
+          <div style={{ fontSize: 10, color: "#fcd34d", padding: "2px 2px 0" }}>+ {sched.open_shifts} open shift{sched.open_shifts === 1 ? "" : "s"} not filled</div>
+        )}
+      </div>
+    </>
+  );
+}
+
 // ── Main Dashboard ────────────────────────────────────────────────────────────
 export default function OfficeDashboard() {
   const [data, setData]       = useState<any>(null);
@@ -250,7 +303,7 @@ export default function OfficeDashboard() {
         /* ── MAIN 3-COLUMN GRID ─────────────────────────────────────────── */
         <div style={{ flex: 1, display: "grid", gridTemplateColumns: "1.15fr 2fr 1fr", gap: 0, minHeight: 0, overflow: "hidden" }}>
 
-          {/* COL 1: Events Today + On Shift Today */}
+          {/* COL 1: Events Today + Scheduled Today + On Shift Today */}
           <div style={{ display: "flex", flexDirection: "column", borderRight: "2px solid rgba(251,191,36,0.2)", overflow: "hidden", background: "rgba(251,191,36,0.02)" }}>
 
             {/* BEO Events — always shown */}
@@ -290,6 +343,9 @@ export default function OfficeDashboard() {
                 ))}
               </div>
             </>
+
+            {/* Scheduled Today (weekly schedule PDF) */}
+            <ScheduledToday sched={data?.schedule_today} />
 
             {/* On Shift Today */}
             <div style={{ padding: "8px 14px 6px", borderBottom: "1px solid rgba(251,191,36,0.15)", flexShrink: 0, display: "flex", alignItems: "center", gap: 7 }}>

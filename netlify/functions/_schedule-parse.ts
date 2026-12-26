@@ -465,6 +465,17 @@ export function parseSchedule(pages: PageText[]): ParseResult {
               block = null;
               continue;
             }
+            if (tr.end - tr.start === 1440) {
+              // Same start and end time ("9:30 AM - 9:30 AM"): no hours, so it isn't a shift.
+              issues.push({ level: "warning", code: "zero_shift", page: p.page, person: who.key, message: `${who.display} has "${l.text}" on ${DAY_NAMES[dayIdx[c]]} ${dates[c]}. It starts and ends at the same time, so it's shown as a note, not a shift.` });
+              block = {
+                person_key: who.key, work_date: dates[c], kind: "other",
+                start_label: null, end_label: null, start_min: null, end_min: null,
+                role: null, flags: [], status_text: l.text, page: p.page, row: rowNo, sort: sort++,
+              };
+              result.entries.push(block);
+              continue;
+            }
             if (tr.end - tr.start > 16 * 60) {
               issues.push({ level: "warning", code: "long_shift", page: p.page, person: who.key, message: `${who.display} has a ${((tr.end - tr.start) / 60).toFixed(1)} hour shift on ${DAY_NAMES[dayIdx[c]]} ${dates[c]} (${l.text}). Check it.` });
             }
