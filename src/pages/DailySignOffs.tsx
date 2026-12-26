@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getToken, getProfile } from "../lib/auth";
 import ParkHours from "../components/ParkHours";
@@ -39,6 +39,46 @@ async function apiFetch(path: string, opts: RequestInit = {}) {
     },
   });
   return res.json();
+}
+
+// ─── Fountain photos ─────────────────────────────────────────────────────────
+
+type FountainKey = "bay_side" | "lakeside";
+type PendingPhoto = { key: string; fountain: FountainKey; file: File; preview: string };
+type SavedPhoto = { id: string; fountain: FountainKey; url: string | null; uploaded_by: string | null; uploaded_by_name: string | null; created_at: string };
+
+const MAX_PHOTOS = 5;            // per fountain, same limit as the server
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+
+// Shrink to about 1600 px JPEG (~0.3-0.6 MB) so uploads are quick on park Wi-Fi/LTE.
+async function shrinkPhoto(file: File): Promise<{ blob: Blob; type: string }> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(b => resolve(b), "image/jpeg", 0.8));
+    if (blob && blob.size > 0) return { blob, type: "image/jpeg" };
+  } catch { /* browser can't read this format (e.g. HEIC outside Safari): send the original */ }
+  const type = PHOTO_TYPES.includes((file.type || "").toLowerCase()) ? file.type.toLowerCase() : "";
+  if (!type) throw new Error("That file isn't a photo the site can take (JPEG, PNG, WebP or HEIC).");
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error("That photo is over 10 MB. Please pick a smaller one.");
+  return { blob: file, type };
+}
+
+/** Uploads one photo to private storage and returns its storage path (not yet on any sign-off). */
+async function uploadFountainPhoto(fountain: FountainKey, file: File): Promise<string> {
+  const { blob, type } = await shrinkPhoto(file);
+  const u = await apiFetch("/api/fountain-photos", {
+    method: "POST", body: JSON.stringify({ action: "upload_url", fountain, content_type: type }),
+  });
+  if (!u?.ok || !u.upload_url) throw new Error(u?.error || "Could not get an upload link.");
+  const put = await fetch(u.upload_url, { method: "PUT", headers: { "Content-Type": type }, body: blob });
+  if (!put.ok) throw new Error("Photo upload failed. Please try again.");
+  return u.storage_path as string;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -152,21 +192,31 @@ export default function DailySignOffs() {
 
 // ─── Shared submit helper ────────────────────────────────────────────────────
 
-function useSignOff(path: string, onSigned: () => void) {
-  const [step, setStep] = useState<"gps" | "saving" | null>(null);
+type SubmitStep = "gps" | "photos" | "saving" | null;
+
+function useSignOff(path: string, onSigned: (res: any) => void) {
+  const [step, setStep] = useState<SubmitStep>(null);
   const [error, setError] = useState("");
 
-  async function submit(payload: Record<string, unknown>) {
+  // prepare runs after the location is taken (used to upload photos first) and
+  // returns extra fields for the sign-off. If it throws, nothing is signed.
+  async function submit(payload: Record<string, unknown>, prepare?: () => Promise<Record<string, unknown>>) {
     setStep("gps");
     setError("");
     try {
       const coords = await getCoordsSafe();
+      let extra: Record<string, unknown> = {};
+      if (prepare) {
+        setStep("photos");
+        try { extra = await prepare(); }
+        catch (e: any) { setError(`${e?.message || "Photo upload failed."} Nothing was signed yet.`); return; }
+      }
       setStep("saving");
       const res = await apiFetch(path, {
         method: "POST",
-        body: JSON.stringify({ ...payload, ...(coords ? { lat: coords.lat, lon: coords.lon } : {}) }),
+        body: JSON.stringify({ ...payload, ...extra, ...(coords ? { lat: coords.lat, lon: coords.lon } : {}) }),
       });
-      if (res.ok) onSigned();
+      if (res.ok) onSigned(res);
       else setError(res.error || "Failed to submit. Please try again.");
     } catch {
       setError("Network error. Please try again.");
@@ -185,19 +235,62 @@ function FountainSection({ ack, onSigned }: { ack: any; onSigned: () => void }) 
   const [bayNote, setBayNote]   = useState("");
   const [lake, setLake]         = useState<Choice>(null);
   const [lakeNote, setLakeNote] = useState("");
-  const { step, error, submit } = useSignOff("/api/fountain-ack-submit", onSigned);
+  const [pending, setPending]   = useState<PendingPhoto[]>([]);
+  const [notice, setNotice]     = useState("");
+  const { step, error, submit } = useSignOff("/api/fountain-ack-submit", (res) => {
+    pending.forEach(p => URL.revokeObjectURL(p.preview));
+    setPending([]);
+    if (res?.photo_warning) setNotice(res.photo_warning);
+    else if (res?.already_signed) setNotice(
+      res.photos_added > 0
+        ? "Someone already signed today's check, so your photos were added to their sign-off."
+        : "Someone already signed today's check.");
+    onSigned();
+  });
+
+  useEffect(() => () => { pending.forEach(p => URL.revokeObjectURL(p.preview)); }, []); // eslint-disable-line
 
   const canSubmit =
     bay !== null && lake !== null &&
     (bay  === "ok" || bayNote.trim()  !== "") &&
     (lake === "ok" || lakeNote.trim() !== "");
 
+  function addPending(fountain: FountainKey, files: File[]) {
+    setPending(cur => {
+      const room = MAX_PHOTOS - cur.filter(p => p.fountain === fountain).length;
+      const added = files.slice(0, Math.max(0, room)).map(file => ({
+        key: `${fountain}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        fountain, file, preview: URL.createObjectURL(file),
+      }));
+      return [...cur, ...added];
+    });
+  }
+  function removePending(key: string) {
+    setPending(cur => {
+      const gone = cur.find(p => p.key === key);
+      if (gone) URL.revokeObjectURL(gone.preview);
+      return cur.filter(p => p.key !== key);
+    });
+  }
+
+  async function uploadPending(): Promise<Record<string, unknown>> {
+    if (pending.length === 0) return {};
+    const photos: { fountain: FountainKey; storage_path: string }[] = [];
+    for (const p of pending) photos.push({ fountain: p.fountain, storage_path: await uploadFountainPhoto(p.fountain, p.file) });
+    return { photos };
+  }
+
+  const photos: SavedPhoto[] = ack?.photos || [];
+
   return (
     <Section icon="💧" title="Lake Fountains" due="Morning check · 8:00 AM" done={!!ack}>
       {ack ? (
         <>
           <DoneRow label="Bay Side Fountains" ok={ack.bay_side_status !== "issue"} okText="On & Functioning" note={ack.bay_side_note} />
+          <SavedPhotos fountain="bay_side" photos={photos} onChanged={onSigned} />
           <DoneRow label="Lakeside Fountains" ok={ack.lakeside_status !== "issue"} okText="On & Functioning" note={ack.lakeside_note} />
+          <SavedPhotos fountain="lakeside" photos={photos} onChanged={onSigned} />
+          {notice && <div style={{ fontSize: 12, color: "#FFB627", margin: "4px 0 8px", lineHeight: 1.5 }}>{notice}</div>}
           <SignedBy ack={ack} />
         </>
       ) : (
@@ -207,18 +300,136 @@ function FountainSection({ ack, onSigned }: { ack: any; onSigned: () => void }) 
             If you fixed a problem and it's now running, select "On".
           </Hint>
           <ChoiceBlock label="Bay Side Fountains" icon="🌊" okLabel="On" choice={bay} note={bayNote}
-            onChoice={setBay} onNote={setBayNote} placeholder="e.g. South fountain not running, breaker tripped…" />
+            onChoice={setBay} onNote={setBayNote} placeholder="e.g. South fountain not running, breaker tripped…">
+            <PendingPhotos fountain="bay_side" pending={pending} disabled={!!step} onAdd={addPending} onRemove={removePending} />
+          </ChoiceBlock>
           <ChoiceBlock label="Lakeside Fountains" icon="🏞️" okLabel="On" choice={lake} note={lakeNote}
-            onChoice={setLake} onNote={setLakeNote} placeholder="e.g. Pump not priming…" />
-          <SubmitRow canSubmit={canSubmit} step={step} error={error} onClick={() => submit({
-            bay_side_status: bay === "issue" ? "issue" : "on",
-            bay_side_note:   bay === "issue" ? bayNote.trim() : null,
-            lakeside_status: lake === "issue" ? "issue" : "on",
-            lakeside_note:   lake === "issue" ? lakeNote.trim() : null,
-          })} />
+            onChoice={setLake} onNote={setLakeNote} placeholder="e.g. Pump not priming…">
+            <PendingPhotos fountain="lakeside" pending={pending} disabled={!!step} onAdd={addPending} onRemove={removePending} />
+          </ChoiceBlock>
+          <SubmitRow canSubmit={canSubmit} step={step} error={error}
+            photoCount={pending.length}
+            onClick={() => submit({
+              bay_side_status: bay === "issue" ? "issue" : "on",
+              bay_side_note:   bay === "issue" ? bayNote.trim() : null,
+              lakeside_status: lake === "issue" ? "issue" : "on",
+              lakeside_note:   lake === "issue" ? lakeNote.trim() : null,
+            }, pending.length ? uploadPending : undefined)} />
         </>
       )}
     </Section>
+  );
+}
+
+// Photos picked before signing. Nothing is uploaded until Confirm & Sign Off.
+function PendingPhotos({ fountain, pending, disabled, onAdd, onRemove }: {
+  fountain: FountainKey; pending: PendingPhoto[]; disabled: boolean;
+  onAdd: (f: FountainKey, files: File[]) => void; onRemove: (key: string) => void;
+}) {
+  const mine = pending.filter(p => p.fountain === fountain);
+  return (
+    <div style={{ padding: "0 14px 12px" }}>
+      <PhotoGrid>
+        {mine.map(p => (
+          <Thumb key={p.key} src={p.preview} onRemove={disabled ? undefined : () => onRemove(p.key)} />
+        ))}
+      </PhotoGrid>
+      {mine.length < MAX_PHOTOS && (
+        <AttachButton disabled={disabled} label={mine.length ? "📷 Add another photo" : "📷 Attach photo"}
+          onFiles={files => onAdd(fountain, files)} />
+      )}
+    </div>
+  );
+}
+
+// Photos already on today's sign-off, plus adding/removing more.
+function SavedPhotos({ fountain, photos, onChanged }: { fountain: FountainKey; photos: SavedPhoto[]; onChanged: () => void }) {
+  const profile = getProfile();
+  const mine = photos.filter(p => p.fountain === fountain);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function add(files: File[]) {
+    setBusy(true); setErr("");
+    try {
+      const room = MAX_PHOTOS - mine.length;
+      const list: { fountain: FountainKey; storage_path: string }[] = [];
+      for (const f of files.slice(0, Math.max(0, room))) list.push({ fountain, storage_path: await uploadFountainPhoto(fountain, f) });
+      if (list.length) {
+        const res = await apiFetch("/api/fountain-photos", { method: "POST", body: JSON.stringify({ action: "add", photos: list }) });
+        if (!res?.ok || res.error) throw new Error(res?.error || "Could not add the photo.");
+      }
+      onChanged();
+    } catch (e: any) {
+      setErr(e?.message || "Could not add the photo.");
+    } finally { setBusy(false); }
+  }
+
+  async function remove(id: string) {
+    if (!window.confirm("Remove this photo from today's fountain check?")) return;
+    setBusy(true); setErr("");
+    try {
+      const res = await apiFetch("/api/fountain-photos", { method: "POST", body: JSON.stringify({ action: "remove", photo_id: id }) });
+      if (!res?.ok) throw new Error(res?.error || "Could not remove the photo.");
+      onChanged();
+    } catch (e: any) {
+      setErr(e?.message || "Could not remove the photo.");
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div style={{ margin: "-2px 0 10px" }}>
+      <PhotoGrid>
+        {mine.map(p => (
+          <Thumb key={p.id} src={p.url} href={p.url || undefined}
+            title={p.uploaded_by_name ? `Added by ${p.uploaded_by_name}` : undefined}
+            onRemove={!busy && (p.uploaded_by === profile?.id || profile?.role === "admin") ? () => void remove(p.id) : undefined} />
+        ))}
+      </PhotoGrid>
+      {err && <div style={{ fontSize: 12, color: "#f87171", margin: "2px 0 6px" }}>{err}</div>}
+      {mine.length < MAX_PHOTOS && (
+        <AttachButton disabled={busy} small label={busy ? "Uploading…" : "📷 Add photo"} onFiles={files => void add(files)} />
+      )}
+    </div>
+  );
+}
+
+function PhotoGrid({ children }: { children: React.ReactNode }) {
+  const items = React.Children.toArray(children);
+  if (items.length === 0) return null;
+  return <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>{items}</div>;
+}
+
+function Thumb({ src, href, title, onRemove }: { src: string | null; href?: string; title?: string; onRemove?: () => void }) {
+  const img = src
+    ? <img src={src} alt="Fountain photo" title={title} style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, display: "block" }} />
+    : <div title={title} style={{ width: 64, height: 64, borderRadius: 8, background: "rgba(255,255,255,0.06)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: "var(--muted)" }}>Photo</div>;
+  return (
+    <div style={{ position: "relative", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 9 }}>
+      {href ? <a href={href} target="_blank" rel="noopener noreferrer">{img}</a> : img}
+      {onRemove && (
+        <button type="button" aria-label="Remove photo" onClick={onRemove} style={{
+          position: "absolute", top: -7, right: -7, width: 22, height: 22, borderRadius: 11,
+          border: "1px solid rgba(255,255,255,0.25)", background: "#1f2433", color: "var(--text)",
+          fontSize: 12, lineHeight: "20px", padding: 0, cursor: "pointer", fontFamily: "inherit",
+        }}>✕</button>
+      )}
+    </div>
+  );
+}
+
+function AttachButton({ label, disabled, small, onFiles }: { label: string; disabled?: boolean; small?: boolean; onFiles: (files: File[]) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input ref={ref} type="file" accept="image/*" multiple style={{ display: "none" }}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) => { const files: File[] = Array.from(e.target.files || []); e.target.value = ""; if (files.length) onFiles(files); }} />
+      <button type="button" disabled={disabled} onClick={() => ref.current?.click()} style={{
+        padding: small ? "5px 12px" : "7px 14px", borderRadius: 20, fontSize: 12, fontWeight: 700,
+        border: "1px dashed rgba(255,255,255,0.22)", background: "transparent", color: "var(--muted)",
+        cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1, fontFamily: "inherit",
+      }}>{label}</button>
+    </>
   );
 }
 
@@ -227,7 +438,7 @@ function FountainSection({ ack, onSigned }: { ack: any; onSigned: () => void }) 
 function SnowSection({ ack, tableError, onSigned }: { ack: any; tableError: string | null; onSigned: () => void }) {
   const [choice, setChoice] = useState<Choice>(null);
   const [note, setNote]     = useState("");
-  const { step, error, submit } = useSignOff("/api/snow-ack-submit", onSigned);
+  const { step, error, submit } = useSignOff("/api/snow-ack-submit", () => onSigned());
 
   const canSubmit = choice !== null && (choice === "ok" || note.trim() !== "");
 
@@ -266,9 +477,9 @@ function SnowSection({ ack, tableError, onSigned }: { ack: any; tableError: stri
 function History({ fountain, snow }: { fountain: any[]; snow: any[] }) {
   const rows = [
     ...fountain.map(r => ({ key: `f${r.id}`, at: r.acked_at, what: "💧 Lake Fountains", who: r.employee_name,
-      issue: r.bay_side_status === "issue" || r.lakeside_status === "issue" })),
+      issue: r.bay_side_status === "issue" || r.lakeside_status === "issue", photos: Number(r.photo_count) || 0 })),
     ...snow.map(r => ({ key: `s${r.id}`, at: r.acked_at, what: "❄️ Snow Moments", who: r.employee_name,
-      issue: r.status === "issue" })),
+      issue: r.status === "issue", photos: 0 })),
   ].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 20);
 
   if (rows.length === 0) return null;
@@ -284,6 +495,7 @@ function History({ fountain, snow }: { fountain: any[]; snow: any[] }) {
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>
                 {r.what}{r.issue && <span style={{ color: "#f87171", fontWeight: 700 }}> · Issue</span>}
+                {r.photos > 0 && <span style={{ color: "var(--muted)", fontWeight: 600 }}> · 📷 {r.photos}</span>}
               </div>
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>{r.who}</div>
             </div>
@@ -347,9 +559,10 @@ function pill(active: boolean, good: boolean): React.CSSProperties {
   };
 }
 
-function ChoiceBlock({ label, icon, okLabel, choice, note, onChoice, onNote, placeholder }: {
+function ChoiceBlock({ label, icon, okLabel, choice, note, onChoice, onNote, placeholder, children }: {
   label: string; icon: string; okLabel: string; choice: Choice; note: string;
   onChoice: (c: Choice) => void; onNote: (n: string) => void; placeholder: string;
+  children?: React.ReactNode;
 }) {
   const isIssue = choice === "issue";
   return (
@@ -379,12 +592,13 @@ function ChoiceBlock({ label, icon, okLabel, choice, note, onChoice, onNote, pla
           />
         </div>
       )}
+      {children}
     </div>
   );
 }
 
-function SubmitRow({ canSubmit, step, error, onClick }: {
-  canSubmit: boolean; step: "gps" | "saving" | null; error: string; onClick: () => void;
+function SubmitRow({ canSubmit, step, error, onClick, photoCount = 0 }: {
+  canSubmit: boolean; step: SubmitStep; error: string; onClick: () => void; photoCount?: number;
 }) {
   const enabled = canSubmit && !step;
   return (
@@ -399,7 +613,9 @@ function SubmitRow({ canSubmit, step, error, onClick }: {
         onClick={onClick}
         disabled={!enabled}
       >
-        {step === "gps" ? "📍 Getting location…" : step === "saving" ? "Saving…" : "✅ Confirm & Sign Off"}
+        {step === "gps" ? "📍 Getting location…"
+          : step === "photos" ? `📷 Uploading ${photoCount} photo${photoCount === 1 ? "" : "s"}…`
+          : step === "saving" ? "Saving…" : "✅ Confirm & Sign Off"}
       </button>
     </>
   );

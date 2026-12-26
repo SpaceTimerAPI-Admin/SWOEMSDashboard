@@ -77,9 +77,11 @@ function buildPage(opts: {
   siteBaseUrl: string;
   shiftLogEntries: any[];
   fountainAck: any | null;
+  fountainPhotoCount?: number;
   snowAck: any | null;
 }): string {
   const { day, tickets, projects, ticketComments, projectComments, employees, siteBaseUrl, shiftLogEntries, fountainAck, snowAck } = opts;
+  const fountainPhotoCount = opts.fountainPhotoCount || 0;
 
   const dateDisplay = new Date(day + "T12:00:00").toLocaleDateString("en-US", {
     timeZone: TZ, weekday: "long", year: "numeric", month: "long", day: "numeric"
@@ -323,6 +325,9 @@ function buildPage(opts: {
           ? `· <a href="https://maps.google.com/?q=${fountainAck.lat},${fountainAck.lon}" target="_blank" style="color:#059669">📍 View location</a>`
           : "· <span style=\"color:#bbb\">No GPS</span>"
         }
+        ${fountainPhotoCount > 0
+          ? `· 📷 ${fountainPhotoCount} photo${fountainPhotoCount === 1 ? "" : "s"} attached${siteBaseUrl ? ` (<a href="${siteBaseUrl}/daily-signoffs" target="_blank" style="color:#059669">view on the site</a>)` : ""}`
+          : ""}
       </div>
     </div>`;
     })() : `
@@ -360,6 +365,9 @@ function buildPage(opts: {
           ? `· <a href="https://maps.google.com/?q=${snowAck.lat},${snowAck.lon}" target="_blank" style="color:#059669">📍 View location</a>`
           : "· <span style=\"color:#bbb\">No GPS</span>"
         }
+        ${fountainPhotoCount > 0
+          ? `· 📷 ${fountainPhotoCount} photo${fountainPhotoCount === 1 ? "" : "s"} attached${siteBaseUrl ? ` (<a href="${siteBaseUrl}/daily-signoffs" target="_blank" style="color:#059669">view on the site</a>)` : ""}`
+          : ""}
       </div>
     </div>`;
     })() : `
@@ -442,6 +450,16 @@ export const handler: Handler = async (event) => {
       employee_name: e.employees?.name || "Unknown",
     }));
 
+    // Fountain photos: this page is public, so it shows only how many there are, never the photos.
+    let fountainPhotoCount = 0;
+    if (fountainAckRes.data?.id) {
+      const { count } = await supabase
+        .from("fountain_ack_photos")
+        .select("id", { count: "exact", head: true })
+        .eq("ack_id", fountainAckRes.data.id);
+      fountainPhotoCount = count || 0; // table missing -> count null -> 0
+    }
+
     const html = buildPage({
       day,
       tickets: Array.from(ticketMap.values()),
@@ -452,6 +470,7 @@ export const handler: Handler = async (event) => {
       siteBaseUrl: (process.env.SITE_BASE_URL || "").replace(/\/$/, ""),
       shiftLogEntries,
       fountainAck: fountainAckRes.data || null,
+      fountainPhotoCount,
       snowAck: snowAckRes.data || null,
     });
 

@@ -1,13 +1,15 @@
 /**
  * GET /api/daily-signoffs-get
  * Returns today's status for every daily sign-off (Lake Fountains, Snow Moments)
- * plus the recent history of who signed each one and when. Auth required.
+ * plus the recent history of who signed each one and when. Today's fountain sign-off
+ * carries its photos (signed links, 1 hour); history rows carry photo_count. Auth required.
  */
 import type { Handler } from "@netlify/functions";
 import { requireSession } from "./_auth";
 import { supabaseAdmin } from "./_supabase";
 import { json, unauthorized } from "./_shared";
 import { todayBusinessDay, businessDayRange } from "./_eod-day";
+import { photosForAcks } from "./_fountain-photos";
 
 const FOUNTAIN_COLS = "id, employee_id_text, employee_name, acked_at, business_day, lat, lon, bay_side_status, bay_side_note, lakeside_status, lakeside_note";
 const SNOW_COLS     = "id, employee_id_text, employee_name, acked_at, business_day, lat, lon, status, note";
@@ -36,13 +38,18 @@ export const handler: Handler = async (event) => {
       return t >= new Date(start).getTime() && t <= new Date(end).getTime();
     };
 
-    const fountainRows = fountainRes.data || [];
     const snowRows     = snowRes.data || [];
+    const photoMap     = await photosForAcks(supabase, (fountainRes.data || []).map((r: any) => r.id));
+    const fountainRows = (fountainRes.data || []).map((r: any) => ({
+      ...r,
+      photo_count: (photoMap[r.id] || []).length,
+    }));
+    const fountainToday = fountainRows.find(inRange) || null;
 
     return json({
       ok: true,
       business_day: day,
-      fountain: fountainRows.find(inRange) || null,
+      fountain: fountainToday ? { ...fountainToday, photos: photoMap[fountainToday.id] || [] } : null,
       snow:     snowRows.find(inRange) || null,
       // If the snow table hasn't been created yet, say so instead of failing the whole page.
       snow_error: snowRes.error ? snowRes.error.message : null,
